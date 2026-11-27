@@ -1,0 +1,15 @@
+{% extends "admin/base.html.j2" %}
+{% block body %}
+<h1>Sections</h1>
+<form method="post" action="/admin/sections">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<table><tr><th>Section</th><th>Position</th><th>Enabled</th></tr>
+{% for s in sections %}
+<tr><td>{{ s.name }}</td>
+<td><input type="number" name="position_{{ s.name }}" value="{{ s.position }}" min="1" max="99"></td>
+<td><input type="checkbox" name="enabled_{{ s.name }}" {% if s.enabled %}checked{% endif %}></td></tr>
+{% endfor %}
+</table>
+<p><button>Save</button></p>
+</form>
+{% endblock %}

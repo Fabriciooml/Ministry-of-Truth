@@ -1,0 +1,23 @@
+{% extends "admin/base.html.j2" %}
+{% block body %}
+<h1>Calendars</h1>
+<table><tr><th>Name</th><th>Colour</th><th>URL</th><th>On</th><th></th></tr>
+{% for c in calendars %}
+<tr><td>{{ c.name }}</td><td><span style="display:inline-block;width:1em;height:1em;background:{{ c.color }}"></span> {{ c.color }}</td>
+<td>set</td><td>{{ "yes" if c.enabled else "no" }}</td>
+<td>
+<form class="inline" method="post" action="/admin/calendars/{{ c.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ "Disable" if c.enabled else "Enable" }}</button></form>
+<form class="inline" method="post" action="/admin/calendars/{{ c.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Delete</button></form>
+</td></tr>
+{% endfor %}
+</table>
+<fieldset><legend>Add calendar</legend>
+<form method="post" action="/admin/calendars">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><label>Name <input name="name" required maxlength="80"></label>
+<label>Colour <input name="color" type="color" value="#444444"></label></p>
+<p><label>iCal URL <input name="url" type="password" size="60" required maxlength="2048" autocomplete="off"></label></p>
+<p class="muted">Secret iCal address from Google Calendar settings. Only calendar.google.com is accepted. It is stored encrypted and never shown again.</p>
+<button>Add</button>
+</form></fieldset>
+{% endblock %}

@@ -1,0 +1,12 @@
+<section class="box">
+  <h2>{{ title }}</h2>
+  {% for day in d.days %}
+    <h4>{{ day.label }}</h4>
+    {% if not day["items"] %}<p class="fine">Nothing.</p>{% endif %}
+    <ul class="leaders">
+    {% for i in day["items"] %}
+      <li class="col"><span class="t">{{ i.when or "–" }}</span> <i>{{ i.title }}</i> <span class="sub">{{ i.detail }}{% if i.eta %} · ETA {{ i.eta }}{% endif %}</span></li>
+    {% endfor %}
+    </ul>
+  {% endfor %}
+</section>

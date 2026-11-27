@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Admin{% endblock %} · Ministry of Truth</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px;line-height:1.5}
+ nav a{margin-right:12px} table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #8884;padding:6px;text-align:left}
+ input,select,button{font:inherit;padding:4px 8px} .err{color:#b00020} .ok{color:#1b7a3a} form.inline{display:inline}
+ fieldset{margin:16px 0}
+</style></head><body>
+{% if is_admin %}
+<nav><a href="/admin">Dashboard</a><a href="/admin/feeds">Feeds</a><a href="/admin/calendars">Calendars</a>
+<a href="/admin/sections">Sections</a><a href="/admin/settings">Settings</a><a href="/admin/runs">Runs</a><a href="/">Paper</a>
+<form class="inline" method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Log out</button></form></nav>
+{% endif %}
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+{% block body %}{% endblock %}
+</body></html>

@@ -1,0 +1,12 @@
+{% extends "admin/base.html.j2" %}
+{% block body %}
+<h1>Runs</h1>
+<form method="post" action="/admin/run"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Regenerate now</button> <a href="/">Open paper</a></form>
+{% for run, statuses in runs %}
+<h3>{{ run.edition_date }} · {{ run.trigger }} · {{ run.started_at }}{% if not run.finished_at %} · running{% endif %}</h3>
+<table><tr><th>Section</th><th>Status</th><th>Error</th><th>ms</th></tr>
+{% for s in statuses %}<tr><td>{{ s.section }}</td><td class="{{ 'ok' if s.ok else 'err' }}">{{ "ok" if s.ok else "failed" }}</td><td>{{ s.error or "" }}</td><td>{{ s.duration_ms }}</td></tr>{% endfor %}
+</table>
+{% else %}<p>No runs yet.</p>
+{% endfor %}
+{% endblock %}

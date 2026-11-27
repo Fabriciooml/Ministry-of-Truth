@@ -1,0 +1,13 @@
+<section class="box">
+  <h2>{{ title }}</h2>
+  {% if not d.events %}<p class="fine">Nothing scheduled.</p>{% endif %}
+  <ul class="leaders">
+  {% for e in d.events %}
+    {% if e.all_day %}
+    <li class="col"><span class="dot" style="background:{{ e.color }}"></span><b>All day</b> · {{ e.title }} <span class="sub">{{ e.source }}</span></li>
+    {% else %}
+    <li><span class="t">{{ e.start }}</span><span><span class="dot" style="background:{{ e.color }}"></span>{{ e.title }}</span><span class="d"></span><span class="r">{{ e.source }}</span></li>
+    {% endif %}
+  {% endfor %}
+  </ul>
+</section>

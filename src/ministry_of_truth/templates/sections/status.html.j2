@@ -1,0 +1,9 @@
+<section class="box{% if not d.ok %} alert{% endif %}">
+  <h2>{{ title }}</h2>
+  <p class="verdict {{ 'ok' if d.ok else 'bad' }}">{{ d.verdict }}</p>
+  <ul class="leaders">
+  {% for a in d.alerts %}<li><span>{{ a.name }}</span><span class="d"></span><span class="r">{{ a.severity }}</span></li>{% endfor %}
+  {% for c in d.stale %}<li><span>Stale collector: {{ c }}</span></li>{% endfor %}
+  {% if d.disk_pct is not none %}<li><span>Media pool used</span><span class="d"></span><span class="r">{{ d.disk_pct }}%</span></li>{% endif %}
+  </ul>
+</section>

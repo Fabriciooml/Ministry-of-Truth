@@ -1,0 +1,151 @@
+{% macro headline(i) -%}
+{%- if i.link.lower().startswith(("http://", "https://")) %}<a href="{{ i.link }}">{{ i.title }}</a>{% else %}{{ i.title }}{% endif -%}
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ministry of Truth · {{ dateline }}</title>
+<style>{{ css|safe }}</style>
+</head>
+<body>
+<div class="sheet">
+<svg class="coffee" viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="wob" x="-25%" y="-25%" width="150%" height="150%">
+      <feTurbulence type="fractalNoise" baseFrequency=".022" numOctaves="3" seed="11" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="12"/>
+    </filter>
+    <radialGradient id="pool" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#6b3b12" stop-opacity=".02"/>
+      <stop offset=".78" stop-color="#6b3b12" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#5a300d" stop-opacity=".22"/>
+    </radialGradient>
+  </defs>
+  <g filter="url(#wob)">
+    <circle cx="150" cy="150" r="100" fill="url(#pool)"/>
+    <circle cx="150" cy="150" r="99" fill="none" stroke="#4d2a0c" stroke-opacity=".42" stroke-width="6"
+            stroke-dasharray="540 84" stroke-linecap="round" transform="rotate(-30 150 150)"/>
+    <circle cx="150" cy="150" r="93" fill="none" stroke="#4d2a0c" stroke-opacity=".16" stroke-width="2"
+            stroke-dasharray="420 160" transform="rotate(70 150 150)"/>
+    <circle cx="150" cy="150" r="106" fill="none" stroke="#6b3b12" stroke-opacity=".10" stroke-width="3"
+            stroke-dasharray="180 480" transform="rotate(140 150 150)"/>
+  </g>
+  <g fill="#4d2a0c">
+    <circle cx="262" cy="84" r="5" fill-opacity=".34"/>
+    <circle cx="276" cy="106" r="2.4" fill-opacity=".30"/>
+    <circle cx="250" cy="62" r="1.8" fill-opacity=".26"/>
+    <circle cx="38" cy="236" r="3.4" fill-opacity=".26"/>
+    <circle cx="52" cy="256" r="1.6" fill-opacity=".24"/>
+  </g>
+</svg>
+<span class="dogear" aria-hidden="true"></span>
+<svg class="crumple" aria-hidden="true" focusable="false" preserveAspectRatio="none">
+  <filter id="crumple" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".007 .010" numOctaves="5" seed="3" result="noise"/>
+    <feDiffuseLighting in="noise" lighting-color="#fff" surfaceScale="2.2" result="lit">
+      <feDistantLight azimuth="235" elevation="58"/>
+    </feDiffuseLighting>
+    <!-- re-centre so flat paper becomes mid-grey: with an overlay blend only the wrinkles show -->
+    <feComponentTransfer in="lit">
+      <feFuncR type="linear" slope="2.2" intercept="-1.37"/>
+      <feFuncG type="linear" slope="2.2" intercept="-1.37"/>
+      <feFuncB type="linear" slope="2.2" intercept="-1.37"/>
+    </feComponentTransfer>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#crumple)"/>
+</svg>
+<span class="creases" aria-hidden="true"></span>
+
+<header class="nameplate">
+  {% set w = by_name.get("weather") %}
+  {% if w and w.ok %}
+  <div class="ear ear-l">
+    <span class="sub">{{ w.data.label }}</span>
+    <b>{{ w.data.current.temp|dash }}°</b>
+    <span>{{ w.data.current.summary }}{% if w.data.days %}<br>↑{{ w.data.days[0].tmax|dash }}° ↓{{ w.data.days[0].tmin|dash }}° · rain {{ w.data.days[0].rain|dash }}%{% endif %}</span>
+  </div>
+  {% else %}<div></div>{% endif %}
+  <div class="title">
+    <h1>The <span>Ministry of</span> Truth</h1>
+    <p class="motto">All the news that is approved</p>
+  </div>
+  <div class="ear ear-r">
+    <span class="stamp"><small>Today’s doctrine</small>{{ slogan }}</span>
+  </div>
+</header>
+
+<div class="dateline">
+  <span>{{ dateline }}</span>
+  <span>{{ place }}</span>
+  <span>Vol. I · No. {{ issue }}</span>
+</div>
+
+<div class="page">
+<div class="main">
+{% if news and news.ok %}
+  {% set lead = news_groups[0]["items"][0] if news_groups else none %}
+  {% for g in news_groups %}
+  <section class="section">
+    <h2>{{ g.title }}</h2>
+    {% set stories = g["items"][1:] if (loop.first and lead) else g["items"] %}
+    {% if loop.first and lead %}
+    <article class="lead" lang="{{ lead.lang }}">
+      <p class="kicker">{{ g.title }}</p>
+      <h3>{{ headline(lead) }}</h3>
+      {% if lead.summary %}<p class="txt">{{ lead.summary }}</p>{% endif %}
+      <p class="by"><b>{{ lead.source }}</b>{% if lead.when %} · {{ lead.when }}{% endif %}</p>
+    </article>
+    {% endif %}
+    <div class="flow">
+    {% for i in stories %}
+      <article class="story{% if not i.summary %} brief{% endif %}" lang="{{ i.lang }}">
+        <h3>{{ headline(i) }}</h3>
+        {% if i.summary %}<p class="txt">{{ i.summary }}</p>{% endif %}
+        <p class="by"><b>{{ i.source }}</b>{% if i.when %} · {{ i.when }}{% endif %}</p>
+      </article>
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+{% elif news %}
+  <section class="section"><h2>News</h2><p class="fine">Unavailable today. See Corrections.</p></section>
+{% endif %}
+
+{% if corrections %}
+  <section class="corrections">
+    <h2>Corrections</h2>
+    {% for c in corrections %}<p>{{ c }}</p>{% endfor %}
+    <p>The Ministry regrets nothing.</p>
+  </section>
+{% endif %}
+</div>
+
+<aside class="rail">
+{% for o in rail %}
+  {% if o.ok %}
+    {% with d = o.data, title = o.title %}{% include "sections/" ~ o.name ~ ".html.j2" %}{% endwith %}
+  {% else %}
+  <section class="box"><h2>{{ o.title }}</h2><p class="fine">Unavailable today.</p></section>
+  {% endif %}
+{% endfor %}
+{% if free_games %}
+  <section class="classified wide">
+    <h2>Free of charge</h2>
+    {% for i in free_games["items"] %}
+    <p lang="{{ i.lang }}">{{ headline(i) }}</p>
+    <p class="by"><b>{{ i.source }}</b>{% if i.when %} · {{ i.when }}{% endif %}</p>
+    {% endfor %}
+  </section>
+{% endif %}
+</aside>
+</div>
+
+<footer>
+  <span>Generated {{ generated_at }}</span>
+  <a href="/archive">Back issues</a>
+</footer>
+</div>
+</body>
+</html>

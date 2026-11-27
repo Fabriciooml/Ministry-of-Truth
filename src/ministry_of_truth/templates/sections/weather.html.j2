@@ -1,0 +1,10 @@
+<section class="box">
+  <h2>{{ title }}</h2>
+  <p class="big">{{ d.current.temp|dash }}° <small>{{ d.current.summary }}</small></p>
+  <ul class="leaders" style="margin-top:8px">
+  {% for day in d.days %}
+    <li><span class="t">{{ day.label }}</span><span class="d"></span><span class="r">{{ day.summary }} · {{ day.tmin|dash }}–{{ day.tmax|dash }}° · {{ day.rain|dash }}%</span></li>
+  {% endfor %}
+  </ul>
+  {% if d.days %}<p class="fine">Sun rises {{ d.days[0].sunrise }}, sets {{ d.days[0].sunset }}.</p>{% endif %}
+</section>

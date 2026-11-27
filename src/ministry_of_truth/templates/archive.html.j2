@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archive · Ministry of Truth</title>
+<style>body{font-family:Georgia,serif;max-width:640px;margin:2rem auto;padding:0 16px;font-size:20px;line-height:1.8}</style></head>
+<body><h1>Archive</h1>
+{% if not days %}<p>No editions yet.</p>{% endif %}
+<ul>{% for d in days %}<li><a href="/editions/{{ d }}">{{ d }}</a></li>{% endfor %}</ul>
+<p><a href="/">Today’s paper</a></p></body></html>
