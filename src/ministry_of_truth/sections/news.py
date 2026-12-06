@@ -155,8 +155,8 @@ class NewsSection:
         raise ValueError("too many redirects")
 
     async def fetch(self, ctx: Context) -> dict:
-        feeds = ctx.store.list_feeds(enabled_only=True)
-        blocked = normalize_blocked(ctx.store.get_json("blocked_domains", []))
+        feeds = await ctx.store.list_feeds(enabled_only=True)
+        blocked = normalize_blocked(await ctx.store.get_json("blocked_domains", []))
         gate = asyncio.Semaphore(8)
 
         async def fetch_one(feed: Feed) -> list[Item]:

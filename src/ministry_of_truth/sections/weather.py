@@ -69,11 +69,14 @@ class WeatherSection:
 
     async def fetch(self, ctx: Context) -> dict:
         store = ctx.store
+        latitude = await store.get_setting("weather_lat")
+        longitude = await store.get_setting("weather_lon")
+        label = await store.get_setting("weather_label", "") or ""
         response = await ctx.http.get(
             "https://api.open-meteo.com/v1/forecast",
             params={
-                "latitude": store.get_setting("weather_lat"),
-                "longitude": store.get_setting("weather_lon"),
+                "latitude": latitude,
+                "longitude": longitude,
                 "current": "temperature_2m,weather_code",
                 "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
                 "precipitation_probability_max,sunrise,sunset",
@@ -82,4 +85,4 @@ class WeatherSection:
             },
         )
         response.raise_for_status()
-        return parse_forecast(response.json(), store.get_setting("weather_label", "") or "")
+        return parse_forecast(response.json(), label)

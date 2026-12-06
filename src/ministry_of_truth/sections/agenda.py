@@ -61,8 +61,8 @@ class AgendaSection:
         self._resolver = resolver
 
     async def fetch(self, ctx: Context) -> dict:
-        calendars = ctx.store.list_calendars(enabled_only=True)
-        allowed = tuple(ctx.store.get_json("calendar_allowed_hosts", ["calendar.google.com"]))
+        calendars = await ctx.store.list_calendars(enabled_only=True)
+        allowed = tuple(await ctx.store.get_json("calendar_allowed_hosts", ["calendar.google.com"]))
         tz = ctx.now.tzinfo
         events: list[dict] = []
         warnings: list[str] = []

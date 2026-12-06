@@ -36,9 +36,9 @@ def test_parse_forecast():
 
 @respx.mock
 async def test_fetch_uses_stored_location(ctx):
-    ctx.store.set_setting("weather_lat", "-19.9")
-    ctx.store.set_setting("weather_lon", "-43.9")
-    ctx.store.set_setting("weather_label", "BH")
+    await ctx.store.set_setting("weather_lat", "-19.9")
+    await ctx.store.set_setting("weather_lon", "-43.9")
+    await ctx.store.set_setting("weather_label", "BH")
     route = respx.get("https://api.open-meteo.com/v1/forecast").mock(
         return_value=httpx.Response(200, json=PAYLOAD)
     )

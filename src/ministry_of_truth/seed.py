@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+
+from python_components import Component
+
 from .config import Settings
 from .crypto import Crypto
 from .security import hash_password
@@ -73,21 +77,40 @@ DEFAULT_FEEDS: list[tuple[str, str, str, str, int, int | None]] = [
 SECTION_ORDER = ["weather", "agenda", "releases", "status", "news"]
 
 
-def seed_defaults(store: Store, crypto: Crypto, settings: Settings) -> bool:
-    if store.get_setting("seeded"):
+async def seed_defaults(store: Store, crypto: Crypto, settings: Settings) -> bool:
+    if await store.get_setting("seeded"):
         return False
-    store.set_setting("weather_lat", "-19.92606067940352")
-    store.set_setting("weather_lon", "-43.93716420462957")
-    store.set_setting("weather_label", "Belo Horizonte")
-    store.set_setting("generate_hour", "4")
-    store.set_setting("generate_minute", "30")
-    store.set_json("blocked_domains", [])
-    store.set_json("calendar_allowed_hosts", ["calendar.google.com"])
-    store.set_setting("password_hash", hash_password(settings.admin_seed_password))
+    await store.set_setting("weather_lat", "-19.92606067940352")
+    await store.set_setting("weather_lon", "-43.93716420462957")
+    await store.set_setting("weather_label", "Belo Horizonte")
+    await store.set_setting("generate_hour", "4")
+    await store.set_setting("generate_minute", "30")
+    await store.set_json("blocked_domains", [])
+    await store.set_json("calendar_allowed_hosts", ["calendar.google.com"])
+    await store.set_setting(
+        "password_hash", await asyncio.to_thread(hash_password, settings.admin_seed_password)
+    )
     for position, name in enumerate(SECTION_ORDER, start=1):
-        store.set_section(name, position, True)
+        await store.set_section(name, position, True)
     for feed in DEFAULT_FEEDS:
-        store.add_feed(*feed)
-    store.add_calendar("Feriados", "#0d9488", crypto.encrypt(HOLIDAYS_URL))
-    store.set_setting("seeded", "1")
+        await store.add_feed(*feed)
+    await store.add_calendar("Feriados", "#0d9488", crypto.encrypt(HOLIDAYS_URL))
+    await store.set_setting("seeded", "1")
     return True
+
+
+class Seeder(Component):
+    """Seeds defaults on first start, before anything that reads settings."""
+
+    store: Store  # injected by the System
+
+    def __init__(self, crypto: Crypto, settings: Settings) -> None:
+        super().__init__()
+        self.crypto, self.settings = crypto, settings
+        self.using(["store"])
+
+    async def start(self) -> None:
+        await seed_defaults(self.store, self.crypto, self.settings)
+
+    def shutdown(self) -> None:
+        return None

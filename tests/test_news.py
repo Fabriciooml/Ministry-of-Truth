@@ -133,10 +133,10 @@ def test_registered():
 
 @respx.mock
 async def test_fetch_groups_dedupes_and_survives_failed_feed(ctx):
-    ctx.store.set_json("blocked_domains", ["nytimes.com"])
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
-    ctx.store.add_feed("Dead", "https://dead.example/rss", "tech", "en", 5, 2)
-    ctx.store.add_feed("Empty", "https://empty.example/rss", "games", "en", 5, 2)
+    await ctx.store.set_json("blocked_domains", ["nytimes.com"])
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Dead", "https://dead.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Empty", "https://empty.example/rss", "games", "en", 5, 2)
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=RSS))
     respx.get("https://dead.example/rss").mock(return_value=httpx.Response(500, content=b"SECRET"))
     respx.get("https://empty.example/rss").mock(
@@ -160,7 +160,7 @@ async def test_fetch_groups_dedupes_and_survives_failed_feed(ctx):
 
 @respx.mock
 async def test_all_feeds_failing_raises(ctx):
-    ctx.store.add_feed("Dead", "https://dead.example/rss", "tech")
+    await ctx.store.add_feed("Dead", "https://dead.example/rss", "tech")
     respx.get("https://dead.example/rss").mock(return_value=httpx.Response(500))
     with pytest.raises(RuntimeError):
         await NewsSection(resolver=public_resolver).fetch(ctx)
@@ -168,7 +168,7 @@ async def test_all_feeds_failing_raises(ctx):
 
 @respx.mock
 async def test_public_redirect_is_followed(ctx):
-    ctx.store.add_feed("Good", "http://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Good", "http://ok.example/rss", "tech", "en", 5, 2)
     respx.get("http://ok.example/rss").mock(
         return_value=httpx.Response(301, headers={"Location": "https://www.ok.example/feed"})
     )
@@ -179,8 +179,8 @@ async def test_public_redirect_is_followed(ctx):
 
 @respx.mock
 async def test_redirect_to_internal_address_fails_without_request(ctx):
-    ctx.store.add_feed("Evil", "https://evil.example/rss", "tech")
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Evil", "https://evil.example/rss", "tech")
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
     respx.get("https://evil.example/rss").mock(
         return_value=httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
     )
@@ -195,7 +195,7 @@ async def test_redirect_to_internal_address_fails_without_request(ctx):
 
 @respx.mock
 async def test_redirect_loop_fails(ctx):
-    ctx.store.add_feed("Loop", "https://loop.example/rss", "tech")
+    await ctx.store.add_feed("Loop", "https://loop.example/rss", "tech")
     route = respx.get("https://loop.example/rss").mock(
         return_value=httpx.Response(302, headers={"Location": "https://loop.example/rss"})
     )
@@ -206,7 +206,7 @@ async def test_redirect_loop_fails(ctx):
 
 @respx.mock
 async def test_oversized_feed_fails(ctx):
-    ctx.store.add_feed("Big", "https://big.example/rss", "tech")
+    await ctx.store.add_feed("Big", "https://big.example/rss", "tech")
     respx.get("https://big.example/rss").mock(
         return_value=httpx.Response(200, content=b"x" * (2 * 1024 * 1024 + 1))
     )
@@ -256,8 +256,8 @@ def test_clean_text_space_at_limit_keeps_word():
 
 
 async def _run_blocklist(ctx, entries):
-    ctx.store.set_json("blocked_domains", entries)
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.set_json("blocked_domains", entries)
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=RSS))
     data = await NewsSection(resolver=public_resolver).fetch(ctx)
     return [i["link"] for i in data["groups"][0]["items"]]
@@ -293,7 +293,7 @@ async def test_dedupe_punctuation_titles_and_utm_links(ctx):
  <pubDate>Fri, 27 Nov 2026 04:56:00 +0000</pubDate></item>
 <item><title>\xc3\xa9cole</title><link>https://ok.example/e2</link>
  <pubDate>Fri, 27 Nov 2026 04:55:00 +0000</pubDate></item></channel></rss>"""
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 10, 2)
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 10, 2)
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=rss))
     data = await NewsSection(resolver=public_resolver).fetch(ctx)
     items = data["groups"][0]["items"]
@@ -303,7 +303,7 @@ async def test_dedupe_punctuation_titles_and_utm_links(ctx):
 
 @respx.mock
 async def test_relative_location_followed(ctx):
-    ctx.store.add_feed("Good", "https://ok.example/old", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Good", "https://ok.example/old", "tech", "en", 5, 2)
     respx.get("https://ok.example/old").mock(
         return_value=httpx.Response(302, headers={"Location": "/new/rss"})
     )
@@ -314,7 +314,7 @@ async def test_relative_location_followed(ctx):
 
 @respx.mock
 async def test_303_followed(ctx):
-    ctx.store.add_feed("Good", "https://ok.example/old", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Good", "https://ok.example/old", "tech", "en", 5, 2)
     respx.get("https://ok.example/old").mock(
         return_value=httpx.Response(303, headers={"Location": "https://ok.example/n"})
     )
@@ -324,7 +324,7 @@ async def test_303_followed(ctx):
 
 @respx.mock
 async def test_missing_location_fails(ctx):
-    ctx.store.add_feed("Bad", "https://bad.example/rss", "tech")
+    await ctx.store.add_feed("Bad", "https://bad.example/rss", "tech")
     respx.get("https://bad.example/rss").mock(return_value=httpx.Response(302))
     with pytest.raises(RuntimeError):
         await NewsSection(resolver=public_resolver).fetch(ctx)
@@ -332,7 +332,7 @@ async def test_missing_location_fails(ctx):
 
 @respx.mock
 async def test_redirect_to_non_http_scheme_fails(ctx):
-    ctx.store.add_feed("Bad", "https://bad.example/rss", "tech")
+    await ctx.store.add_feed("Bad", "https://bad.example/rss", "tech")
     respx.get("https://bad.example/rss").mock(
         return_value=httpx.Response(302, headers={"Location": "file:///etc/passwd"})
     )
@@ -342,7 +342,7 @@ async def test_redirect_to_non_http_scheme_fails(ctx):
 
 @respx.mock
 async def test_internal_first_url_never_requested(ctx):
-    ctx.store.add_feed("Bad", "http://169.254.169.254/rss", "tech")
+    await ctx.store.add_feed("Bad", "http://169.254.169.254/rss", "tech")
     route = respx.get("http://169.254.169.254/rss").mock(
         return_value=httpx.Response(200, content=RSS)
     )
@@ -361,7 +361,7 @@ def _chain(n):
 
 @respx.mock
 async def test_five_hops_ok_six_rejected(ctx):
-    ctx.store.add_feed("Hops", "https://h.example/0", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Hops", "https://h.example/0", "tech", "en", 5, 2)
     _chain(5)
     assert (await NewsSection(resolver=public_resolver).fetch(ctx))["groups"]
     respx.reset()
@@ -372,7 +372,7 @@ async def test_five_hops_ok_six_rejected(ctx):
 
 @respx.mock
 async def test_content_length_over_cap_rejected_and_identity_encoding(ctx):
-    ctx.store.add_feed("Big", "https://big.example/rss", "tech")
+    await ctx.store.add_feed("Big", "https://big.example/rss", "tech")
     route = respx.get("https://big.example/rss").mock(
         return_value=httpx.Response(
             200, content=RSS, headers={"Content-Length": str(3 * 1024 * 1024)}
@@ -385,8 +385,8 @@ async def test_content_length_over_cap_rejected_and_identity_encoding(ctx):
 
 @respx.mock
 async def test_failures_logged_by_class_name_only(ctx, caplog):
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
-    ctx.store.add_feed("Dead", "https://dead.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Dead", "https://dead.example/rss", "tech", "en", 5, 2)
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=RSS))
     respx.get("https://dead.example/rss").mock(return_value=httpx.Response(500, content=b"SECRET"))
     with caplog.at_level("WARNING"):
@@ -401,8 +401,8 @@ async def test_hanging_feed_is_a_partial_failure_not_a_blank_section(ctx, monkey
     import asyncio
 
     monkeypatch.setattr("ministry_of_truth.sections.news.FEED_TIMEOUT", 0.2)
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
-    ctx.store.add_feed("Hang", "https://hang.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Hang", "https://hang.example/rss", "tech", "en", 5, 2)
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=RSS))
 
     async def hang(request):
@@ -429,7 +429,7 @@ async def test_feed_parsing_runs_off_the_event_loop(ctx, monkeypatch):
         return real(*a, **kw)
 
     monkeypatch.setattr(news_mod, "parse_feed", spy)
-    ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", 5, 2)
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=RSS))
     await NewsSection(resolver=public_resolver).fetch(ctx)
     assert seen and all(t is not threading.main_thread() for t in seen)

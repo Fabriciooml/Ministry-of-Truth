@@ -63,9 +63,9 @@ def public_resolver(host, port, **kw):
 async def test_fetch_merges_calendars_and_reports_failures(ctx):
     ok_url = "https://calendar.google.com/calendar/ical/a/basic.ics"
     bad_url = "https://calendar.google.com/calendar/ical/b/basic.ics"
-    ctx.store.set_json("calendar_allowed_hosts", ["calendar.google.com"])
-    ctx.store.add_calendar("Personal", "#111111", ctx.crypto.encrypt(ok_url))
-    ctx.store.add_calendar("Broken", "#222222", ctx.crypto.encrypt(bad_url))
+    await ctx.store.set_json("calendar_allowed_hosts", ["calendar.google.com"])
+    await ctx.store.add_calendar("Personal", "#111111", ctx.crypto.encrypt(ok_url))
+    await ctx.store.add_calendar("Broken", "#222222", ctx.crypto.encrypt(bad_url))
     respx.get(ok_url).mock(return_value=httpx.Response(200, text=ICS))
     respx.get(bad_url).mock(return_value=httpx.Response(500))
     data = await AgendaSection(resolver=public_resolver).fetch(ctx)
@@ -77,7 +77,7 @@ async def test_fetch_merges_calendars_and_reports_failures(ctx):
 @respx.mock
 async def test_all_calendars_failing_raises(ctx):
     url = "https://calendar.google.com/calendar/ical/b/basic.ics"
-    ctx.store.add_calendar("Broken", "#222222", ctx.crypto.encrypt(url))
+    await ctx.store.add_calendar("Broken", "#222222", ctx.crypto.encrypt(url))
     respx.get(url).mock(return_value=httpx.Response(500))
     with pytest.raises(RuntimeError) as err:
         await AgendaSection(resolver=public_resolver).fetch(ctx)
@@ -85,7 +85,9 @@ async def test_all_calendars_failing_raises(ctx):
 
 
 async def test_calendar_off_allowlist_is_a_warning_not_a_fetch(ctx):
-    ctx.store.add_calendar("Evil", "#222222", ctx.crypto.encrypt("https://evil.example/x.ics"))
+    await ctx.store.add_calendar(
+        "Evil", "#222222", ctx.crypto.encrypt("https://evil.example/x.ics")
+    )
     with pytest.raises(RuntimeError):
         await AgendaSection(resolver=public_resolver).fetch(ctx)
 
@@ -95,8 +97,8 @@ async def test_redirect_to_internal_address_is_not_followed(ctx):
     url = "https://calendar.google.com/calendar/ical/r/basic.ics"
     ok_url = "https://calendar.google.com/calendar/ical/f/basic.ics"
     internal = "http://169.254.169.254/latest/meta-data/"
-    ctx.store.add_calendar("Redir", "#333333", ctx.crypto.encrypt(url))
-    ctx.store.add_calendar("Fine", "#111111", ctx.crypto.encrypt(ok_url))
+    await ctx.store.add_calendar("Redir", "#333333", ctx.crypto.encrypt(url))
+    await ctx.store.add_calendar("Fine", "#111111", ctx.crypto.encrypt(ok_url))
     respx.get(url).mock(return_value=httpx.Response(302, headers={"location": internal}))
     respx.get(ok_url).mock(return_value=httpx.Response(200, text=ICS))
     target = respx.get(internal).mock(return_value=httpx.Response(200, text=ICS))
@@ -160,7 +162,7 @@ def test_midnight_crossing_clamps():
 @respx.mock
 async def test_utf8_title_decoded(ctx):
     url = "https://calendar.google.com/calendar/ical/u/basic.ics"
-    ctx.store.add_calendar("U", "#111111", ctx.crypto.encrypt(url))
+    await ctx.store.add_calendar("U", "#111111", ctx.crypto.encrypt(url))
     body = _ics("UID:a\nDTSTART;VALUE=DATE:20261127\nSUMMARY:Reunião").encode()
     respx.get(url).mock(return_value=httpx.Response(200, content=body))
     data = await AgendaSection(resolver=public_resolver).fetch(ctx)
@@ -174,8 +176,8 @@ async def test_hanging_calendar_is_a_warning_and_others_still_show(ctx, monkeypa
     monkeypatch.setattr("ministry_of_truth.sections.agenda.CALENDAR_TIMEOUT", 0.2)
     ok_url = "https://calendar.google.com/calendar/ical/a/basic.ics"
     hang_url = "https://calendar.google.com/calendar/ical/h/basic.ics"
-    ctx.store.add_calendar("Hang", "#222222", ctx.crypto.encrypt(hang_url))
-    ctx.store.add_calendar("Personal", "#111111", ctx.crypto.encrypt(ok_url))
+    await ctx.store.add_calendar("Hang", "#222222", ctx.crypto.encrypt(hang_url))
+    await ctx.store.add_calendar("Personal", "#111111", ctx.crypto.encrypt(ok_url))
     respx.get(ok_url).mock(return_value=httpx.Response(200, text=ICS))
 
     async def hang(request):
@@ -203,7 +205,7 @@ async def test_ics_expansion_runs_off_the_event_loop(ctx, monkeypatch):
 
     monkeypatch.setattr(agenda_mod, "events_for_day", spy)
     url = "https://calendar.google.com/calendar/ical/a/basic.ics"
-    ctx.store.add_calendar("Personal", "#111111", ctx.crypto.encrypt(url))
+    await ctx.store.add_calendar("Personal", "#111111", ctx.crypto.encrypt(url))
     respx.get(url).mock(return_value=httpx.Response(200, text=ICS))
     await AgendaSection(resolver=public_resolver).fetch(ctx)
     assert seen and all(t is not threading.main_thread() for t in seen)
