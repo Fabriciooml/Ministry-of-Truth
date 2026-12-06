@@ -1,5 +1,6 @@
 import socket
-from datetime import datetime
+from dataclasses import replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -9,7 +10,7 @@ import pytest
 import respx
 
 from ministry_of_truth.sections import REGISTRY
-from ministry_of_truth.sections.news import NewsSection, clean_text, parse_feed
+from ministry_of_truth.sections.news import NO_SEEN, NewsSection, Seen, clean_text, parse_feed
 from ministry_of_truth.store import Feed
 
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -433,3 +434,97 @@ async def test_feed_parsing_runs_off_the_event_loop(ctx, monkeypatch):
     respx.get("https://ok.example/rss").mock(return_value=httpx.Response(200, content=RSS))
     await NewsSection(resolver=public_resolver).fetch(ctx)
     assert seen and all(t is not threading.main_thread() for t in seen)
+
+
+THREE = b"""<rss version="2.0"><channel><title>T</title>
+<item><title>Story A</title><link>https://ok.example/a</link>
+ <pubDate>Fri, 27 Nov 2026 07:00:00 +0000</pubDate></item>
+<item><title>Story B</title><link>https://ok.example/b</link>
+ <pubDate>Fri, 27 Nov 2026 06:00:00 +0000</pubDate></item>
+<item><title>Story C</title><link>https://ok.example/c</link>
+ <pubDate>Fri, 27 Nov 2026 05:00:00 +0000</pubDate></item></channel></rss>"""
+
+
+def on_day(ctx, days):
+    return replace(ctx, now=ctx.now + timedelta(days=days))
+
+
+def titles_of(data):
+    return [i["title"] for g in data["groups"] for i in g["items"]]
+
+
+async def add_ok_feed(ctx, max_items, route_content=THREE):
+    await ctx.store.add_feed("Good", "https://ok.example/rss", "tech", "en", max_items, 3)
+    return respx.get("https://ok.example/rss").mock(
+        return_value=httpx.Response(200, content=route_content)
+    )
+
+
+def test_parse_feed_skips_seen_before_applying_the_item_cap():
+    seen = Seen(frozenset({"https://ok.example/a"}), frozenset())
+    items = parse_feed(THREE, feed(max_items=2, max_age_days=3), NOW, set(), seen)
+    assert [i.title for i in items] == ["Story B", "Story C"]
+    assert NO_SEEN == Seen(frozenset(), frozenset())
+
+
+@respx.mock
+async def test_items_shown_on_an_earlier_day_are_hidden(ctx):
+    await add_ok_feed(ctx, 5)
+    section = NewsSection(resolver=public_resolver)
+    assert titles_of(await section.fetch(ctx)) == ["Story A", "Story B", "Story C"]
+    tomorrow = await section.fetch(on_day(ctx, 1))
+    assert tomorrow["groups"] == []
+
+
+@respx.mock
+async def test_hidden_items_free_their_slot_for_unseen_ones(ctx):
+    await add_ok_feed(ctx, 2)
+    section = NewsSection(resolver=public_resolver)
+    assert titles_of(await section.fetch(ctx)) == ["Story A", "Story B"]
+    assert titles_of(await section.fetch(on_day(ctx, 1))) == ["Story C"]
+
+
+@respx.mock
+async def test_rebuilding_the_same_day_keeps_the_news(ctx):
+    await add_ok_feed(ctx, 2)
+    section = NewsSection(resolver=public_resolver)
+    first = titles_of(await section.fetch(ctx))
+    assert titles_of(await section.fetch(ctx)) == first == ["Story A", "Story B"]
+
+
+@respx.mock
+async def test_an_item_stays_hidden_on_the_third_day(ctx):
+    await add_ok_feed(ctx, 2)
+    section = NewsSection(resolver=public_resolver)
+    await section.fetch(ctx)  # shows A, B
+    await section.fetch(on_day(ctx, 1))  # shows C
+    assert (await section.fetch(on_day(ctx, 2)))["groups"] == []
+
+
+@respx.mock
+async def test_a_republished_title_or_link_is_still_hidden(ctx):
+    route = await add_ok_feed(ctx, 5)
+    section = NewsSection(resolver=public_resolver)
+    await section.fetch(ctx)
+    same_title = THREE.replace(b"https://ok.example/a", b"https://ok.example/a2")
+    same_link = THREE.replace(b"Story B", b"Story B (updated)")
+    route.mock(
+        return_value=httpx.Response(
+            200,
+            content=same_title.replace(b"Story C", b"Z").replace(b"ok.example/c", b"ok.example/z"),
+        )
+    )
+    assert titles_of(await section.fetch(on_day(ctx, 1))) == ["Z"]  # A hidden by title
+    route.mock(return_value=httpx.Response(200, content=same_link))
+    # B hidden by link although its title changed; the retitled A and C are hidden too.
+    assert "Story B (updated)" not in titles_of(await section.fetch(on_day(ctx, 1)))
+
+
+@respx.mock
+async def test_hidden_across_groups(ctx):
+    await add_ok_feed(ctx, 5)
+    section = NewsSection(resolver=public_resolver)
+    await section.fetch(ctx)
+    await ctx.store.add_feed("Other", "https://other.example/rss", "games", "en", 5, 3)
+    respx.get("https://other.example/rss").mock(return_value=httpx.Response(200, content=THREE))
+    assert (await section.fetch(on_day(ctx, 1)))["groups"] == []

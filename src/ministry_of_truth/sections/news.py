@@ -35,6 +35,17 @@ class Item:
     lang: str
 
 
+@dataclass(frozen=True)
+class Seen:
+    """Normalized links and titles already shown in an earlier edition."""
+
+    links: frozenset[str] = frozenset()
+    titles: frozenset[str] = frozenset()
+
+
+NO_SEEN = Seen()
+
+
 def clean_text(raw: str, limit: int = 220) -> str:
     text = " ".join(html.unescape(TAG_RE.sub(" ", raw or "")).split())
     if len(text) > limit:
@@ -76,7 +87,9 @@ def _parse_entry(entry, feed: Feed, now: datetime, blocked: set[str]) -> Item | 
     return Item(title, link, summary, published, feed.name, feed.lang)
 
 
-def parse_feed(content: bytes, feed: Feed, now: datetime, blocked: set[str]) -> list[Item]:
+def parse_feed(
+    content: bytes, feed: Feed, now: datetime, blocked: set[str], seen: Seen = NO_SEEN
+) -> list[Item]:
     parsed = feedparser.parse(content)
     if not parsed.entries and not parsed.get("version"):
         raise ValueError("not a feed")
@@ -86,10 +99,15 @@ def parse_feed(content: bytes, feed: Feed, now: datetime, blocked: set[str]) -> 
             item = _parse_entry(entry, feed, now, blocked)
         except (ValueError, TypeError, OverflowError, IndexError, AttributeError):
             continue  # one malformed entry must not drop the whole feed
-        if item is not None:
+        # Filtered before sorting and the per-feed cap, so unseen items take the free slots.
+        if item is not None and not _seen_before(item, seen):
             items.append(item)
     items.sort(key=lambda i: i.published or _EPOCH, reverse=True)
     return items[: feed.max_items]
+
+
+def _seen_before(item: Item, seen: Seen) -> bool:
+    return _norm_link(item.link) in seen.links or _norm(item.title) in seen.titles
 
 
 def _norm(title: str) -> str:
@@ -157,12 +175,14 @@ class NewsSection:
     async def fetch(self, ctx: Context) -> dict:
         feeds = await ctx.store.list_feeds(enabled_only=True)
         blocked = normalize_blocked(await ctx.store.get_json("blocked_domains", []))
+        shown_links, shown_titles = await ctx.store.load_seen_news(ctx.now.date())
+        seen = Seen(frozenset(shown_links), frozenset(shown_titles))
         gate = asyncio.Semaphore(8)
 
         async def fetch_one(feed: Feed) -> list[Item]:
             content = await self._download(ctx, feed.url)
             return await asyncio.to_thread(
-                parse_feed, content, feed, ctx.now.astimezone(UTC), blocked
+                parse_feed, content, feed, ctx.now.astimezone(UTC), blocked, seen
             )
 
         async def one(feed: Feed) -> list[Item]:
@@ -182,6 +202,7 @@ class NewsSection:
             if not isinstance(result, BaseException):
                 by_group.setdefault(feed.group, []).extend(result)
         tz = ctx.now.tzinfo
+        shown: list[tuple[str, str]] = []
         groups = []
         for key, title, limit in GROUPS:
             seen_links, seen_titles, picked = set(), set(), []
@@ -206,10 +227,12 @@ class NewsSection:
                         "when": when,
                     }
                 )
+                shown.append((_norm_link(item.link), _norm(item.title)))
                 if len(picked) == limit:
                     break
             if picked:
                 groups.append({"key": key, "title": title, "items": picked})
+        await ctx.store.record_seen_news(ctx.now.date(), shown)
         warnings = (
             [f"{len(failed)}/{len(feeds)} feeds failed: {', '.join(failed)}"] if failed else []
         )
