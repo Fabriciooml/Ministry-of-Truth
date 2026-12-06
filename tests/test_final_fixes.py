@@ -244,7 +244,10 @@ async def test_weather_null_values_through_builder_still_publishes(settings, sto
 
 def test_create_app_keeps_httpx_loggers_quiet(tmp_path):
     settings = Settings(
-        data_dir=tmp_path, fernet_key=Fernet.generate_key().decode(), session_secret="s" * 32
+        data_dir=tmp_path,
+        fernet_key=Fernet.generate_key().decode(),
+        session_secret="s" * 32,
+        database_url="postgresql+asyncpg://u:p@127.0.0.1:1/x",
     )
     logging.getLogger("httpx").setLevel(logging.NOTSET)
     create_app(settings, enable_scheduler=False)
@@ -254,7 +257,10 @@ def test_create_app_keeps_httpx_loggers_quiet(tmp_path):
 
 def test_create_app_configures_logging_only_without_handlers(tmp_path):
     settings = Settings(
-        data_dir=tmp_path, fernet_key=Fernet.generate_key().decode(), session_secret="s" * 32
+        data_dir=tmp_path,
+        fernet_key=Fernet.generate_key().decode(),
+        session_secret="s" * 32,
+        database_url="postgresql+asyncpg://u:p@127.0.0.1:1/x",
     )
     root = logging.getLogger()
     saved, level = root.handlers[:], root.level
@@ -275,7 +281,11 @@ def test_create_app_configures_logging_only_without_handlers(tmp_path):
 
 
 def _env(**over):
-    base = {"FERNET_KEY": Fernet.generate_key().decode(), "SESSION_SECRET": "s" * 32}
+    base = {
+        "FERNET_KEY": Fernet.generate_key().decode(),
+        "SESSION_SECRET": "s" * 32,
+        "DATABASE_URL": "postgresql://u:p@h/db",
+    }
     return {**base, **over}
 
 

@@ -1,18 +1,10 @@
 import logging
 
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from helpers import call, store_of
 
-from ministry_of_truth.config import Settings
 from ministry_of_truth.web.app import create_app
-
-
-@pytest.fixture
-def settings(tmp_path):
-    return Settings(
-        data_dir=tmp_path, fernet_key=Fernet.generate_key().decode(), session_secret="s"
-    )
 
 
 @pytest.fixture
@@ -109,7 +101,7 @@ def test_httpx_logging_quiet(client):
 
 
 def test_first_start_seeds_defaults(client):
-    assert client.app.state.store.get_setting("seeded") == "1"
+    assert call(client, store_of(client).get_setting, "seeded") == "1"
 
 
 def test_404_carries_security_headers(client):
@@ -142,3 +134,8 @@ def test_archive_lists_only_days_with_an_index(client, settings):
     (settings.editions_dir / "2026-11-26").mkdir()  # half-written / empty day folder
     archive = client.get("/archive").text
     assert "2026-11-27" in archive and "2026-11-26" not in archive
+
+
+def test_test_client_portal_reaches_the_store(client):
+    call(client, store_of(client).set_setting, "probe", "1")
+    assert call(client, store_of(client).get_setting, "probe") == "1"

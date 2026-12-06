@@ -1,25 +1,21 @@
 from __future__ import annotations
 
-import asyncio
 import logging
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi_component import create_app as create_system_app
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from ..config import Settings
 from ..crypto import Crypto
-from ..edition import DAY_RE, EditionBuilder
-from ..render import env, render_edition
-from ..scheduler import SchedulerService
-from ..sections import REGISTRY
+from ..edition import DAY_RE
+from ..render import env
 from ..security import RateLimiter
-from ..seed import seed_defaults
-from ..store import Store
+from ..system import build_system
 from . import admin
 
 NO_CACHE = {"Cache-Control": "no-cache"}
@@ -62,105 +58,85 @@ def create_app(settings: Settings | None = None, *, enable_scheduler: bool = Tru
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-    store = Store(settings.db_path)
     crypto = Crypto(settings.fernet_key)
-    builder = EditionBuilder(store, crypto, settings, REGISTRY, render_edition)
+    system = build_system(settings, crypto, enable_scheduler=enable_scheduler)
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI):
-        seed_defaults(store, crypto, settings)
-        scheduler = SchedulerService(store, builder, settings) if enable_scheduler else None
-        app.state.scheduler = scheduler
-        if scheduler is not None:
-            scheduler.start()
-            # Background task: must not delay startup. Keep a reference so it is not GC'd.
-            app.state.catch_up_task = asyncio.create_task(scheduler.catch_up())
-        try:
-            yield
-        finally:
-            task = app.state.catch_up_task
-            if task is not None and not task.done():
-                task.cancel()
-            if scheduler is not None:
-                scheduler.shutdown()
+    def configure(app: FastAPI) -> None:
+        app.state.settings, app.state.crypto = settings, crypto
+        app.state.limiter = RateLimiter()
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=settings.session_secret,
+            https_only=True,
+            same_site="lax",
+            max_age=14 * 24 * 3600,
+        )
+        app.include_router(admin.router)
 
-    app = FastAPI(
+        @app.exception_handler(admin.LoginRequired)
+        def login_required(request: Request, exc: admin.LoginRequired):
+            return RedirectResponse("/admin/login", status_code=303, headers=admin.ADMIN_HEADERS)
+
+        @app.exception_handler(StarletteHTTPException)
+        async def public_errors(request: Request, exc: StarletteHTTPException):
+            # Router-level 404s (e.g. "..%2f" never matches {day}) bypass the route; cover here.
+            if request.url.path.startswith("/editions/"):
+                exc.headers = {**PUBLIC_SECURITY_HEADERS, **(exc.headers or {})}
+            return await http_exception_handler(request, exc)
+
+        @app.api_route("/healthz", methods=["GET", "HEAD"])
+        def healthz() -> dict:
+            return {"ok": True}
+
+        @app.api_route("/", methods=["GET", "HEAD"])
+        def latest():
+            page = contained_page(settings.editions_dir, "latest", "index.html")
+            if page is None:
+                return HTMLResponse(
+                    NO_EDITION_HTML,
+                    status_code=503,
+                    headers={**PUBLIC_HEADERS, "Retry-After": "300"},
+                )
+            return FileResponse(page, media_type="text/html", headers=PUBLIC_HEADERS)
+
+        @app.api_route("/editions/{day}", methods=["GET", "HEAD"])
+        def edition(day: str):
+            page = (
+                contained_page(settings.editions_dir, day, "index.html")
+                if DAY_RE.fullmatch(day)
+                else None
+            )
+            if page is None:
+                raise HTTPException(404, headers=PUBLIC_SECURITY_HEADERS)
+            return FileResponse(page, media_type="text/html", headers=PUBLIC_HEADERS)
+
+        @app.api_route("/archive", methods=["GET", "HEAD"])
+        def archive() -> HTMLResponse:
+            root = settings.editions_dir
+            days = (
+                sorted(
+                    (
+                        d.name
+                        for d in root.iterdir()
+                        if d.is_dir()
+                        and not d.is_symlink()
+                        and DAY_RE.fullmatch(d.name)
+                        and (d / "index.html").is_file()
+                    ),
+                    reverse=True,
+                )
+                if root.exists()
+                else []
+            )
+            html = env.get_template("archive.html.j2").render(days=days)
+            return HTMLResponse(html, headers=PUBLIC_HEADERS)
+
+    return create_system_app(
+        system,
+        component_routes=False,  # no public /health: /healthz stays a pure liveness check
+        configure=configure,
         title="Ministry of Truth",
-        lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
     )
-    app.state.settings, app.state.store, app.state.crypto = settings, store, crypto
-    app.state.builder, app.state.limiter = builder, RateLimiter()
-    app.state.scheduler = None
-    app.state.catch_up_task = None
-
-    app.add_middleware(
-        SessionMiddleware,
-        secret_key=settings.session_secret,
-        https_only=True,
-        same_site="lax",
-        max_age=14 * 24 * 3600,
-    )
-    app.include_router(admin.router)
-
-    @app.exception_handler(admin.LoginRequired)
-    def login_required(request: Request, exc: admin.LoginRequired):
-        return RedirectResponse("/admin/login", status_code=303, headers=admin.ADMIN_HEADERS)
-
-    @app.exception_handler(StarletteHTTPException)
-    async def public_errors(request: Request, exc: StarletteHTTPException):
-        # Router-level 404s (e.g. "..%2f" never matches {day}) bypass the route; cover them here.
-        if request.url.path.startswith("/editions/"):
-            exc.headers = {**PUBLIC_SECURITY_HEADERS, **(exc.headers or {})}
-        return await http_exception_handler(request, exc)
-
-    @app.api_route("/healthz", methods=["GET", "HEAD"])
-    def healthz() -> dict:
-        return {"ok": True}
-
-    @app.api_route("/", methods=["GET", "HEAD"])
-    def latest():
-        page = contained_page(settings.editions_dir, "latest", "index.html")
-        if page is None:
-            return HTMLResponse(
-                NO_EDITION_HTML,
-                status_code=503,
-                headers={**PUBLIC_HEADERS, "Retry-After": "300"},
-            )
-        return FileResponse(page, media_type="text/html", headers=PUBLIC_HEADERS)
-
-    @app.api_route("/editions/{day}", methods=["GET", "HEAD"])
-    def edition(day: str):
-        page = (
-            contained_page(settings.editions_dir, day, "index.html")
-            if DAY_RE.fullmatch(day)
-            else None
-        )
-        if page is None:
-            raise HTTPException(404, headers=PUBLIC_SECURITY_HEADERS)
-        return FileResponse(page, media_type="text/html", headers=PUBLIC_HEADERS)
-
-    @app.api_route("/archive", methods=["GET", "HEAD"])
-    def archive() -> HTMLResponse:
-        root = settings.editions_dir
-        days = (
-            sorted(
-                (
-                    d.name
-                    for d in root.iterdir()
-                    if d.is_dir()
-                    and not d.is_symlink()
-                    and DAY_RE.fullmatch(d.name)
-                    and (d / "index.html").is_file()
-                ),
-                reverse=True,
-            )
-            if root.exists()
-            else []
-        )
-        html = env.get_template("archive.html.j2").render(days=days)
-        return HTMLResponse(html, headers=PUBLIC_HEADERS)
-
-    return app

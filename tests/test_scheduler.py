@@ -4,8 +4,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi.testclient import TestClient
+from python_components import Component
 
+from ministry_of_truth import system as system_module
 from ministry_of_truth.scheduler import SchedulerService
+from ministry_of_truth.web.app import create_app
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -208,3 +212,37 @@ async def test_start_launches_scheduler_and_catch_up_and_shutdown_stops_both(par
 
 def test_scheduler_declares_its_dependencies(settings):
     assert SchedulerService(settings).dependencies == {"store": "store", "builder": "builder"}
+
+
+def test_disabled_scheduler_is_not_in_the_system(settings, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("scheduler must not be created")
+
+    monkeypatch.setattr(system_module, "SchedulerService", boom)
+    app = create_app(settings, enable_scheduler=False)
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+        assert "scheduler" not in app.state.system.system_map
+
+
+def test_enabled_scheduler_starts_and_stops_with_the_application(settings, monkeypatch):
+    events = []
+
+    class FakeScheduler(Component):
+        def __init__(self, settings):
+            super().__init__()
+            self.using(["store", "builder"])
+
+        async def start(self):
+            events.append("start")
+
+        async def shutdown(self):
+            events.append("shutdown")
+
+    monkeypatch.setattr(system_module, "SchedulerService", FakeScheduler)
+    app = create_app(settings, enable_scheduler=True)
+    with TestClient(app) as client:
+        assert isinstance(app.state.system.get_component("scheduler"), FakeScheduler)
+        assert client.get("/healthz").json() == {"ok": True}
+        assert events == ["start"]
+    assert events == ["start", "shutdown"]
