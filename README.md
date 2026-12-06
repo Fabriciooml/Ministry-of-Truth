@@ -8,6 +8,7 @@ calendars, sections and settings.
 
 | Variable | Notes |
 | --- | --- |
+| `DATABASE_URL` | required; `postgresql://user:pass@host:5432/db` (or `postgresql+asyncpg://`) |
 | `FERNET_KEY` | required, valid Fernet key; encrypts stored calendar URLs |
 | `SESSION_SECRET` | required, at least 32 characters |
 | `DATA_DIR` | default `/data` |
@@ -19,24 +20,47 @@ calendars, sections and settings.
 
 Startup fails with a clear error if `FERNET_KEY` or `SESSION_SECRET` is invalid.
 
-## Data layout (`/data`)
+## Data layout
 
-- `app.db`: SQLite (settings, feeds, encrypted calendars, runs)
-- `editions/YYYY-MM-DD/index.html`: published editions (30 days kept)
-- `editions/latest`: symlink to the newest day
+- Postgres (`DATABASE_URL`): settings, feeds, encrypted calendars, runs, and the news memory
+  (`seen_news`, 30 days). Schema is managed by Alembic; the container runs
+  `python -m ministry_of_truth.migrate` before starting the server.
+- `/data/editions/YYYY-MM-DD/index.html`: published editions (30 days kept)
+- `/data/editions/latest`: symlink to the newest day
+
+## News
+
+A story shown in an earlier edition (same link or same title, any group, last 30 days) is not
+shown again; the next unseen story takes its place.
 
 ## Deployment contract
 
-- Single replica only: SQLite and the in-process scheduler do not support more.
+- Single replica only: the in-process scheduler does not support more.
 - Listens on port 8000 as uid 10001; health check at `/healthz`.
 - The admin only works over HTTPS (the session cookie is `Secure`).
+- Back up the Postgres database as well as `FERNET_KEY`.
+- Startup fails if the database is unreachable.
 - Back up `FERNET_KEY`: losing it makes the stored calendar URLs undecryptable.
 - The default admin password is `toor`. Change it after the first login.
 - Never set `FORWARDED_ALLOW_IPS=*`.
 - Only sanitised error text is published on the public page; full errors are on the admin
   Runs page.
 
+## Importing an existing SQLite database
+
+Run once, with the application stopped, using the new image and `DATABASE_URL` set:
+
+    python -m ministry_of_truth.import_sqlite /data/app.db
+
+It applies the migrations, copies settings, feeds, calendars, sections and run history (ids and
+encrypted calendar URLs are kept, so `FERNET_KEY` must not change) and leaves `app.db` untouched.
+It refuses to run if Postgres already holds data; add `--replace` to overwrite it. The first
+edition afterwards may repeat the previous day's news, because the old database has no news
+history.
+
 ## Tests
+
+Tests start a Postgres container with testcontainers, so Docker must be running:
 
 ```
 uv run pytest -q
