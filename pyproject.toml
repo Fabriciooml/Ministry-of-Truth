@@ -16,6 +16,10 @@ dependencies = [
   "python-multipart>=0.0.12",
   "itsdangerous>=2.2",
   "tzdata>=2026.6",
+  "python-components>=0.4.0",
+  "fastapi-component>=0.3.0",
+  "postgres-component>=0.1.0",
+  "alembic>=1.20.1",
 ]
 
 [dependency-groups]
@@ -25,6 +29,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "respx>=0.21",
     "ruff>=0.7",
+    "testcontainers[postgres]>=4.15,<5",
 ]
 
 [build-system]
