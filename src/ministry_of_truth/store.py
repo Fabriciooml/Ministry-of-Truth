@@ -1,31 +1,18 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import date, timedelta
 from typing import Any
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS feeds(
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, grp TEXT NOT NULL,
-  lang TEXT NOT NULL DEFAULT 'pt', max_items INTEGER NOT NULL DEFAULT 3,
-  max_age_days INTEGER, enabled INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE IF NOT EXISTS calendars(
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL DEFAULT '#444444',
-  url_enc TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE IF NOT EXISTS sections(
-  name TEXT PRIMARY KEY, position INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE IF NOT EXISTS runs(
-  id INTEGER PRIMARY KEY, edition_date TEXT NOT NULL, started_at TEXT NOT NULL,
-  finished_at TEXT, trigger TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS section_status(
-  run_id INTEGER NOT NULL, section TEXT NOT NULL, ok INTEGER NOT NULL,
-  error TEXT, duration_ms INTEGER NOT NULL);
-"""
+from postgres_component import PostgresComponent
+from python_components import Component
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from . import tables as t
+
+SEEN_NEWS_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -73,64 +60,56 @@ class SectionStatus:
     duration_ms: int
 
 
-class Store:
-    def __init__(self, db_path: Path) -> None:
-        self._path = Path(db_path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as c:
-            c.executescript(SCHEMA)
+class Store(Component):
+    """Async persistence over the injected PostgresComponent; one transaction per method."""
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        c = sqlite3.connect(self._path)
-        c.row_factory = sqlite3.Row
-        try:
-            with c:
-                yield c
-        finally:
-            c.close()
+    database: PostgresComponent  # injected by the System
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.using(["database"])
+
+    def start(self) -> None:
+        return None
+
+    def shutdown(self) -> None:
+        return None
 
     # settings
-    def get_setting(self, key: str, default: str | None = None) -> str | None:
-        with self._connect() as c:
-            row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-        return row["value"] if row else default
+    async def get_setting(self, key: str, default: str | None = None) -> str | None:
+        async with self.database.session() as session:
+            value = await session.scalar(select(t.settings.c.value).where(t.settings.c.key == key))
+        return default if value is None else value
 
-    def set_setting(self, key: str, value: str) -> None:
-        with self._connect() as c:
-            c.execute(
-                "INSERT INTO settings(key,value) VALUES(?,?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (key, value),
-            )
+    async def set_setting(self, key: str, value: str) -> None:
+        stmt = pg_insert(t.settings).values(key=key, value=value)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[t.settings.c.key], set_={"value": stmt.excluded.value}
+        )
+        async with self.database.session() as session:
+            await session.execute(stmt)
 
-    def get_json(self, key: str, default: Any) -> Any:
-        raw = self.get_setting(key)
+    async def get_json(self, key: str, default: Any) -> Any:
+        raw = await self.get_setting(key)
         return default if raw is None else json.loads(raw)
 
-    def set_json(self, key: str, value: Any) -> None:
-        self.set_setting(key, json.dumps(value))
+    async def set_json(self, key: str, value: Any) -> None:
+        await self.set_setting(key, json.dumps(value))
 
     # feeds
     @staticmethod
-    def _feed(r: sqlite3.Row) -> Feed:
-        return Feed(
-            r["id"],
-            r["name"],
-            r["url"],
-            r["grp"],
-            r["lang"],
-            r["max_items"],
-            r["max_age_days"],
-            bool(r["enabled"]),
-        )
+    def _feed(r) -> Feed:
+        return Feed(r.id, r.name, r.url, r.grp, r.lang, r.max_items, r.max_age_days, r.enabled)
 
-    def list_feeds(self, enabled_only: bool = False) -> list[Feed]:
-        sql = "SELECT * FROM feeds" + (" WHERE enabled=1" if enabled_only else "") + " ORDER BY id"
-        with self._connect() as c:
-            return [self._feed(r) for r in c.execute(sql)]
+    async def list_feeds(self, enabled_only: bool = False) -> list[Feed]:
+        stmt = select(t.feeds).order_by(t.feeds.c.id)
+        if enabled_only:
+            stmt = stmt.where(t.feeds.c.enabled.is_(True))
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return [self._feed(r) for r in rows]
 
-    def add_feed(
+    async def add_feed(
         self,
         name: str,
         url: str,
@@ -139,100 +118,151 @@ class Store:
         max_items: int = 3,
         max_age_days: int | None = None,
     ) -> int:
-        with self._connect() as c:
-            cur = c.execute(
-                "INSERT INTO feeds(name,url,grp,lang,max_items,max_age_days) VALUES(?,?,?,?,?,?)",
-                (name, url, group, lang, max_items, max_age_days),
+        stmt = (
+            insert(t.feeds)
+            .values(
+                name=name,
+                url=url,
+                grp=group,
+                lang=lang,
+                max_items=max_items,
+                max_age_days=max_age_days,
             )
-            return int(cur.lastrowid)
+            .returning(t.feeds.c.id)
+        )
+        async with self.database.session() as session:
+            return int(await session.scalar(stmt))
 
-    def set_feed_enabled(self, feed_id: int, enabled: bool) -> None:
-        with self._connect() as c:
-            c.execute("UPDATE feeds SET enabled=? WHERE id=?", (int(enabled), feed_id))
+    async def set_feed_enabled(self, feed_id: int, enabled: bool) -> None:
+        async with self.database.session() as session:
+            await session.execute(
+                update(t.feeds).where(t.feeds.c.id == feed_id).values(enabled=enabled)
+            )
 
-    def delete_feed(self, feed_id: int) -> None:
-        with self._connect() as c:
-            c.execute("DELETE FROM feeds WHERE id=?", (feed_id,))
+    async def delete_feed(self, feed_id: int) -> None:
+        async with self.database.session() as session:
+            await session.execute(delete(t.feeds).where(t.feeds.c.id == feed_id))
 
     # calendars
     @staticmethod
-    def _cal(r: sqlite3.Row) -> Calendar:
-        return Calendar(r["id"], r["name"], r["color"], r["url_enc"], bool(r["enabled"]))
+    def _cal(r) -> Calendar:
+        return Calendar(r.id, r.name, r.color, r.url_enc, r.enabled)
 
-    def list_calendars(self, enabled_only: bool = False) -> list[Calendar]:
-        sql = (
-            "SELECT * FROM calendars"
-            + (" WHERE enabled=1" if enabled_only else "")
-            + " ORDER BY id"
+    async def list_calendars(self, enabled_only: bool = False) -> list[Calendar]:
+        stmt = select(t.calendars).order_by(t.calendars.c.id)
+        if enabled_only:
+            stmt = stmt.where(t.calendars.c.enabled.is_(True))
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return [self._cal(r) for r in rows]
+
+    async def add_calendar(self, name: str, color: str, url_enc: str) -> int:
+        stmt = (
+            insert(t.calendars)
+            .values(name=name, color=color, url_enc=url_enc)
+            .returning(t.calendars.c.id)
         )
-        with self._connect() as c:
-            return [self._cal(r) for r in c.execute(sql)]
+        async with self.database.session() as session:
+            return int(await session.scalar(stmt))
 
-    def add_calendar(self, name: str, color: str, url_enc: str) -> int:
-        with self._connect() as c:
-            cur = c.execute(
-                "INSERT INTO calendars(name,color,url_enc) VALUES(?,?,?)", (name, color, url_enc)
+    async def set_calendar_enabled(self, cal_id: int, enabled: bool) -> None:
+        async with self.database.session() as session:
+            await session.execute(
+                update(t.calendars).where(t.calendars.c.id == cal_id).values(enabled=enabled)
             )
-            return int(cur.lastrowid)
 
-    def set_calendar_enabled(self, cal_id: int, enabled: bool) -> None:
-        with self._connect() as c:
-            c.execute("UPDATE calendars SET enabled=? WHERE id=?", (int(enabled), cal_id))
-
-    def delete_calendar(self, cal_id: int) -> None:
-        with self._connect() as c:
-            c.execute("DELETE FROM calendars WHERE id=?", (cal_id,))
+    async def delete_calendar(self, cal_id: int) -> None:
+        async with self.database.session() as session:
+            await session.execute(delete(t.calendars).where(t.calendars.c.id == cal_id))
 
     # sections
-    def list_sections(self) -> list[SectionConfig]:
-        with self._connect() as c:
-            rows = c.execute("SELECT * FROM sections ORDER BY position, name").fetchall()
-        return [SectionConfig(r["name"], r["position"], bool(r["enabled"])) for r in rows]
+    async def list_sections(self) -> list[SectionConfig]:
+        stmt = select(t.sections).order_by(t.sections.c.position, t.sections.c.name)
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return [SectionConfig(r.name, r.position, r.enabled) for r in rows]
 
-    def set_section(self, name: str, position: int, enabled: bool) -> None:
-        with self._connect() as c:
-            c.execute(
-                "INSERT INTO sections(name,position,enabled) VALUES(?,?,?) "
-                "ON CONFLICT(name) DO UPDATE SET position=excluded.position, "
-                "enabled=excluded.enabled",
-                (name, position, int(enabled)),
-            )
+    async def set_section(self, name: str, position: int, enabled: bool) -> None:
+        stmt = pg_insert(t.sections).values(name=name, position=position, enabled=enabled)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[t.sections.c.name],
+            set_={"position": stmt.excluded.position, "enabled": stmt.excluded.enabled},
+        )
+        async with self.database.session() as session:
+            await session.execute(stmt)
 
     # runs
-    def start_run(self, edition_date: str, trigger: str, started_at: str) -> int:
-        with self._connect() as c:
-            cur = c.execute(
-                "INSERT INTO runs(edition_date,started_at,trigger) VALUES(?,?,?)",
-                (edition_date, started_at, trigger),
+    async def start_run(self, edition_date: str, trigger: str, started_at: str) -> int:
+        stmt = (
+            insert(t.runs)
+            .values(edition_date=edition_date, trigger=trigger, started_at=started_at)
+            .returning(t.runs.c.id)
+        )
+        async with self.database.session() as session:
+            return int(await session.scalar(stmt))
+
+    async def finish_run(self, run_id: int, finished_at: str) -> None:
+        async with self.database.session() as session:
+            await session.execute(
+                update(t.runs).where(t.runs.c.id == run_id).values(finished_at=finished_at)
             )
-            return int(cur.lastrowid)
 
-    def finish_run(self, run_id: int, finished_at: str) -> None:
-        with self._connect() as c:
-            c.execute("UPDATE runs SET finished_at=? WHERE id=?", (finished_at, run_id))
-
-    def add_section_status(
+    async def add_section_status(
         self, run_id: int, section: str, ok: bool, error: str | None, duration_ms: int
     ) -> None:
-        with self._connect() as c:
-            c.execute(
-                "INSERT INTO section_status(run_id,section,ok,error,duration_ms) VALUES(?,?,?,?,?)",
-                (run_id, section, int(ok), error, duration_ms),
+        async with self.database.session() as session:
+            await session.execute(
+                insert(t.section_status).values(
+                    run_id=run_id, section=section, ok=ok, error=error, duration_ms=duration_ms
+                )
             )
 
-    def list_runs(self, limit: int = 20) -> list[Run]:
-        with self._connect() as c:
-            rows = c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-        return [
-            Run(r["id"], r["edition_date"], r["started_at"], r["finished_at"], r["trigger"])
-            for r in rows
-        ]
+    async def list_runs(self, limit: int = 20) -> list[Run]:
+        stmt = select(t.runs).order_by(t.runs.c.id.desc()).limit(limit)
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return [Run(r.id, r.edition_date, r.started_at, r.finished_at, r.trigger) for r in rows]
 
-    def section_statuses(self, run_id: int) -> list[SectionStatus]:
-        with self._connect() as c:
-            rows = c.execute(
-                "SELECT * FROM section_status WHERE run_id=? ORDER BY rowid", (run_id,)
-            ).fetchall()
-        return [
-            SectionStatus(r["section"], bool(r["ok"]), r["error"], r["duration_ms"]) for r in rows
-        ]
+    async def section_statuses(self, run_id: int) -> list[SectionStatus]:
+        stmt = (
+            select(t.section_status)
+            .where(t.section_status.c.run_id == run_id)
+            .order_by(t.section_status.c.id)
+        )
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return [SectionStatus(r.section, r.ok, r.error, r.duration_ms) for r in rows]
+
+    # news memory
+    async def load_seen_news(self, before: date) -> tuple[set[str], set[str]]:
+        """Links and titles shown in editions dated in [before - 30 days, before)."""
+        since = before - timedelta(days=SEEN_NEWS_DAYS)
+        stmt = select(t.seen_news.c.link, t.seen_news.c.title).where(
+            t.seen_news.c.edition_date >= since, t.seen_news.c.edition_date < before
+        )
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return {r.link for r in rows}, {r.title for r in rows}
+
+    async def record_seen_news(self, day: date, items: list[tuple[str, str]]) -> None:
+        """Remember today's picked items (union with earlier builds of the same day), and
+        forget anything older than 30 days."""
+        async with self.database.session() as session:
+            existing = await session.execute(
+                select(t.seen_news.c.link, t.seen_news.c.title).where(
+                    t.seen_news.c.edition_date == day
+                )
+            )
+            known = {(r.link, r.title) for r in existing}
+            fresh = [
+                {"edition_date": day, "link": link, "title": title}
+                for link, title in dict.fromkeys(items)
+                if (link, title) not in known
+            ]
+            if fresh:
+                await session.execute(insert(t.seen_news), fresh)
+            await session.execute(
+                delete(t.seen_news).where(
+                    t.seen_news.c.edition_date < day - timedelta(days=SEEN_NEWS_DAYS)
+                )
+            )
