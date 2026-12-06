@@ -16,10 +16,10 @@ dependencies = [
   "python-multipart>=0.0.12",
   "itsdangerous>=2.2",
   "tzdata>=2026.6",
-  "python-components>=0.4.0",
+  "python-components>=0.4.0,<0.5",
   "fastapi-component>=0.3.0",
   "postgres-component>=0.1.0",
-  "alembic>=1.20.1",
+  "alembic>=1.13",
 ]
 
 [dependency-groups]
