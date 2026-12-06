@@ -12,6 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
+from python_components import Component
 
 from .config import Settings
 from .crypto import Crypto
@@ -35,20 +36,37 @@ def _public_error(exc: BaseException) -> str:
     return type(exc).__name__
 
 
-class EditionBuilder:
+class EditionBuilder(Component):
     retention_days = 30
+
+    store: Store  # injected by the System
 
     def __init__(
         self,
-        store: Store,
         crypto: Crypto,
         settings: Settings,
         registry: dict[str, Section],
         renderer: Renderer,
     ) -> None:
-        self.store, self.crypto, self.settings = store, crypto, settings
+        super().__init__()
+        # "seed" is only an ordering dependency: defaults must exist before anything builds.
+        self.using(["store", "seed"])
+        self.crypto, self.settings = crypto, settings
         self.registry, self.renderer = registry, renderer
         self._lock = asyncio.Lock()
+        self._task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        return None
+
+    async def shutdown(self) -> None:
+        """Cancel a build in flight and wait for it, so its run row is closed before the
+        database goes away."""
+        task = self._task
+        if task is None or task is asyncio.current_task():
+            return
+        task.cancel()
+        await asyncio.wait([task])
 
     @property
     def is_building(self) -> bool:
@@ -61,14 +79,14 @@ class EditionBuilder:
         if self._lock.locked():
             return None
         async with self._lock:
+            self._task = asyncio.current_task()
             tz = ZoneInfo(self.settings.timezone)
             now = now or datetime.now(tz)
-            run_id = self.store.start_run(now.date().isoformat(), trigger, now.isoformat())
+            run_id = await self.store.start_run(now.date().isoformat(), trigger, now.isoformat())
             try:
+                configs = await self.store.list_sections()
                 sections = [
-                    self.registry[c.name]
-                    for c in self.store.list_sections()
-                    if c.enabled and c.name in self.registry
+                    self.registry[c.name] for c in configs if c.enabled and c.name in self.registry
                 ]
                 async with httpx.AsyncClient(
                     headers={"User-Agent": USER_AGENT}, follow_redirects=True, timeout=20.0
@@ -76,7 +94,9 @@ class EditionBuilder:
                     ctx = Context(self.store, self.crypto, self.settings, now, http)
                     outcomes = list(await asyncio.gather(*(self._run(s, ctx) for s in sections)))
                 for o in outcomes:
-                    self.store.add_section_status(run_id, o.name, o.ok, o.error, o.duration_ms)
+                    await self.store.add_section_status(
+                        run_id, o.name, o.ok, o.error, o.duration_ms
+                    )
                 path = self._write(now.date(), self.renderer(outcomes, now))
                 try:
                     self._prune(now.date())
@@ -85,7 +105,8 @@ class EditionBuilder:
                 return path
             finally:
                 # Always close the run row; a failed build propagates its exception after this.
-                self.store.finish_run(run_id, datetime.now(tz).isoformat())
+                await self.store.finish_run(run_id, datetime.now(tz).isoformat())
+                self._task = None
 
     async def _run(self, section: Section, ctx: Context) -> Outcome:
         start = time.monotonic()

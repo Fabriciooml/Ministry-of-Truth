@@ -3,12 +3,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from cryptography.fernet import Fernet
 
-from ministry_of_truth.config import Settings
 from ministry_of_truth.crypto import Crypto
 from ministry_of_truth.edition import EditionBuilder
-from ministry_of_truth.store import Store
 
 TZ = ZoneInfo("America/Sao_Paulo")
 NOW = datetime(2026, 11, 27, 4, 30, tzinfo=TZ)
@@ -44,14 +41,13 @@ def render(outcomes, now):
 
 
 @pytest.fixture
-def builder(tmp_path):
-    key = Fernet.generate_key().decode()
-    settings = Settings(data_dir=tmp_path, fernet_key=key, session_secret="s")
-    store = Store(settings.db_path)
+async def builder(settings, store):
     for pos, name in enumerate(["ok", "boom", "slow", "off"], start=1):
-        store.set_section(name, pos, name != "off")
+        await store.set_section(name, pos, name != "off")
     registry = {s.name: s for s in (Ok(), Boom(), Slow(), Off())}
-    return EditionBuilder(store, Crypto(key), settings, registry, render), store, settings
+    b = EditionBuilder(Crypto(settings.fernet_key), settings, registry, render)
+    b.store = store
+    return b, store, settings
 
 
 async def test_failures_are_isolated_and_edition_is_published(builder):
@@ -63,9 +59,9 @@ async def test_failures_are_isolated_and_edition_is_published(builder):
     assert "off" not in html
     assert (settings.editions_dir / "latest").resolve() == path.parent.resolve()
     assert b.edition_exists(NOW.date())
-    run = store.list_runs()[0]
+    run = (await store.list_runs())[0]
     assert run.finished_at and run.trigger == "manual"
-    assert {s.section: s.ok for s in store.section_statuses(run.id)} == {
+    assert {s.section: s.ok for s in await store.section_statuses(run.id)} == {
         "ok": True,
         "boom": False,
         "slow": False,
@@ -114,9 +110,9 @@ async def test_renderer_failure_finishes_run_and_releases_lock(builder):
     b.renderer = broken
     with pytest.raises(RuntimeError, match="render exploded"):
         await b.build("manual", NOW)
-    run = store.list_runs()[0]
+    run = (await store.list_runs())[0]
     assert run.finished_at is not None
-    assert {s.section for s in store.section_statuses(run.id)} == {"ok", "boom", "slow"}
+    assert {s.section for s in await store.section_statuses(run.id)} == {"ok", "boom", "slow"}
     assert not b.edition_exists(NOW.date())
 
     b.renderer = render
@@ -134,8 +130,8 @@ async def test_non_dict_fetch_result_is_a_failure(builder):
 
     b.renderer = capture
     b.registry = {"none": NotDict(), "list": ListResult()}
-    store.set_section("none", 1, True)
-    store.set_section("list", 2, True)
+    await store.set_section("none", 1, True)
+    await store.set_section("list", 2, True)
     await b.build("manual", NOW)
     by_name = {o.name: o for o in seen}
     for name in ("none", "list"):
@@ -181,8 +177,34 @@ async def test_unknown_enabled_section_name_is_skipped(builder):
         return "x"
 
     b.renderer = capture
-    store.set_section("ghost", 9, True)
+    await store.set_section("ghost", 9, True)
     await b.build("manual", NOW)
     assert [o.name for o in seen] == ["ok", "boom", "slow"]
-    run = store.list_runs()[0]
-    assert "ghost" not in {s.section for s in store.section_statuses(run.id)}
+    run = (await store.list_runs())[0]
+    assert "ghost" not in {s.section for s in await store.section_statuses(run.id)}
+
+
+async def test_shutdown_cancels_a_running_build_and_closes_its_run(builder):
+    b, store, _ = builder
+    started = asyncio.Event()
+
+    class Hang:
+        name, title, timeout = "hang", "Hang", 60.0
+
+        async def fetch(self, ctx):
+            started.set()
+            await asyncio.sleep(30)
+
+    b.registry = {"hang": Hang()}
+    await store.set_section("hang", 1, True)
+    task = asyncio.create_task(b.build("manual", NOW))
+    await asyncio.wait_for(started.wait(), 5)
+    await b.shutdown()
+    assert task.cancelled()
+    assert (await store.list_runs())[0].finished_at is not None
+    assert not b.is_building
+
+
+async def test_shutdown_with_no_build_is_a_noop(builder):
+    b, _, _ = builder
+    await b.shutdown()

@@ -22,7 +22,6 @@ from ministry_of_truth.sections.news import NewsSection
 from ministry_of_truth.sections.releases import ReleasesSection
 from ministry_of_truth.sections.status import StatusSection
 from ministry_of_truth.sections.weather import WeatherSection, parse_forecast
-from ministry_of_truth.store import Store
 from ministry_of_truth.web.app import create_app
 
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -34,24 +33,23 @@ def public_resolver(host, port, **kw):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
 
-def _builder(tmp_path, sections):
-    key = Fernet.generate_key().decode()
-    settings = Settings(data_dir=tmp_path, fernet_key=key, session_secret="s" * 32)
-    store = Store(settings.db_path)
-    store.set_setting("weather_lat", LAT)
-    store.set_setting("weather_lon", LON)
+async def _builder(settings, store, sections):
+    await store.set_setting("weather_lat", LAT)
+    await store.set_setting("weather_lon", LON)
     for pos, s in enumerate(sections, start=1):
-        store.set_section(s.name, pos, True)
+        await store.set_section(s.name, pos, True)
     registry = {s.name: s for s in sections}
-    return EditionBuilder(store, Crypto(key), settings, registry, render_edition), store
+    builder = EditionBuilder(Crypto(settings.fernet_key), settings, registry, render_edition)
+    builder.store = store
+    return builder
 
 
 # --- 1. public errors -------------------------------------------------------------------
 
 
 @respx.mock
-async def test_http_errors_do_not_leak_urls_into_published_html(tmp_path):
-    b, store = _builder(tmp_path, [StatusSection(), WeatherSection()])
+async def test_http_errors_do_not_leak_urls_into_published_html(settings, store):
+    b = await _builder(settings, store, [StatusSection(), WeatherSection()])
     respx.get(url__regex=r".*svc\.cluster\.local.*").mock(return_value=httpx.Response(500))
     respx.get(url__regex=r".*open-meteo.*").mock(return_value=httpx.Response(500))
     html = (await b.build("manual", NOW)).read_text()
@@ -59,7 +57,9 @@ async def test_http_errors_do_not_leak_urls_into_published_html(tmp_path):
         assert secret not in html, secret
     assert "HTTP 500" in html  # the sanitised form does reach the page
     # ...while the admin Runs page data keeps the full text
-    errors = {s.section: s.error for s in store.section_statuses(store.list_runs()[0].id)}
+    errors = {
+        s.section: s.error for s in await store.section_statuses((await store.list_runs())[0].id)
+    }
     assert "svc.cluster.local" in errors["status"]
     assert "open-meteo" in errors["weather"]
 
@@ -74,8 +74,8 @@ class _Raises:
         raise self.exc
 
 
-async def test_public_error_is_class_name_only_for_generic_exceptions(tmp_path):
-    b, _ = _builder(tmp_path, [_Raises(ValueError("password=hunter2"))])
+async def test_public_error_is_class_name_only_for_generic_exceptions(settings, store):
+    b = await _builder(settings, store, [_Raises(ValueError("password=hunter2"))])
     html = (await b.build("manual", NOW)).read_text()
     assert "hunter2" not in html and "ValueError" in html
 
@@ -88,7 +88,7 @@ def test_outcome_public_error_defaults_to_none_and_render_falls_back():
 
 
 @respx.mock
-async def test_builder_public_error_for_timeout_and_nondict(tmp_path):
+async def test_builder_public_error_for_timeout_and_nondict(settings, store):
     class Slow:
         name, title, timeout = "slow", "Slow", 0.05
 
@@ -103,7 +103,7 @@ async def test_builder_public_error_for_timeout_and_nondict(tmp_path):
         async def fetch(self, ctx):
             return [1]
 
-    b, store = _builder(tmp_path, [Slow(), NonDict()])
+    b = await _builder(settings, store, [Slow(), NonDict()])
     html = (await b.build("manual", NOW)).read_text()
     assert "timed out after 0.05s" in html and "section returned a non-dict result" in html
 
@@ -111,10 +111,10 @@ async def test_builder_public_error_for_timeout_and_nondict(tmp_path):
 @respx.mock
 async def test_section_warnings_contain_no_urls(ctx):
     secret = "https://calendar.google.com/calendar/ical/TOPSECRET/basic.ics"
-    ctx.store.add_calendar("Cal", "#111111", ctx.crypto.encrypt(secret))
-    ctx.store.add_calendar("Cal2", "#111111", ctx.crypto.encrypt(secret + "2"))
-    ctx.store.add_feed("Dead", "https://feed.example/KEY123/rss", "tech")
-    ctx.store.add_feed("Dead2", "https://feed2.example/KEY123/rss", "tech")
+    await ctx.store.add_calendar("Cal", "#111111", ctx.crypto.encrypt(secret))
+    await ctx.store.add_calendar("Cal2", "#111111", ctx.crypto.encrypt(secret + "2"))
+    await ctx.store.add_feed("Dead", "https://feed.example/KEY123/rss", "tech")
+    await ctx.store.add_feed("Dead2", "https://feed2.example/KEY123/rss", "tech")
     respx.get(url__regex=r".*TOPSECRET.*").mock(
         side_effect=httpx.ConnectError("cannot connect to " + secret)
     )
@@ -125,7 +125,7 @@ async def test_section_warnings_contain_no_urls(ctx):
     respx.get(url__regex=r".*sonarr.*").mock(side_effect=httpx.ConnectError("http://sonarr/x"))
     respx.get(url__regex=r".*radarr.*calendar").mock(return_value=httpx.Response(200, json=[]))
     respx.get(url__regex=r".*radarr.*queue").mock(return_value=httpx.Response(200, json={}))
-    ctx.store.add_feed("Fine", "https://fine.example/rss", "tech")
+    await ctx.store.add_feed("Fine", "https://fine.example/rss", "tech")
     respx.get("https://fine.example/rss").mock(
         return_value=httpx.Response(
             200,
@@ -133,7 +133,7 @@ async def test_section_warnings_contain_no_urls(ctx):
             b"<link>https://fine.example/a</link></item></channel></rss>",
         )
     )
-    ctx.store.add_calendar("Good", "#111111", ctx.crypto.encrypt(secret.replace("TOP", "OK")))
+    await ctx.store.add_calendar("Good", "#111111", ctx.crypto.encrypt(secret.replace("TOP", "OK")))
     respx.get(url__regex=r".*OKSECRET.*").mock(
         return_value=httpx.Response(200, text="BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n")
     )
@@ -218,8 +218,8 @@ def test_render_prints_dash_for_none_values():
 
 
 @respx.mock
-async def test_weather_empty_daily_through_builder_still_publishes(tmp_path):
-    b, _ = _builder(tmp_path, [WeatherSection()])
+async def test_weather_empty_daily_through_builder_still_publishes(settings, store):
+    b = await _builder(settings, store, [WeatherSection()])
     respx.get(url__regex=r".*open-meteo.*").mock(
         return_value=httpx.Response(200, json=_payload(time=[]))
     )
@@ -228,8 +228,8 @@ async def test_weather_empty_daily_through_builder_still_publishes(tmp_path):
 
 
 @respx.mock
-async def test_weather_null_values_through_builder_still_publishes(tmp_path):
-    b, _ = _builder(tmp_path, [WeatherSection()])
+async def test_weather_null_values_through_builder_still_publishes(settings, store):
+    b = await _builder(settings, store, [WeatherSection()])
     respx.get(url__regex=r".*open-meteo.*").mock(
         return_value=httpx.Response(
             200, json=_payload(precipitation_probability_max=[None], temperature_2m_max=[None])
