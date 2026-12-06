@@ -1,15 +1,12 @@
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from helpers import call, make_settings, store_of
 
-from ministry_of_truth.config import Settings
 from ministry_of_truth.web.app import create_app
 
 
-def make_client(tmp_path):
-    settings = Settings(
-        data_dir=tmp_path, fernet_key=Fernet.generate_key().decode(), session_secret="s"
-    )
+def make_client(tmp_path, database_url):
+    settings = make_settings(tmp_path, database_url)
     return TestClient(
         create_app(settings, enable_scheduler=False),
         base_url="https://testserver",
@@ -18,8 +15,8 @@ def make_client(tmp_path):
 
 
 @pytest.fixture
-def client(tmp_path):
-    with make_client(tmp_path) as c:
+def client(tmp_path, fresh_database):
+    with make_client(tmp_path, fresh_database) as c:
         yield c
 
 
@@ -106,21 +103,21 @@ def test_login_page_redirects_when_already_logged_in(client):
     assert r.status_code == 303 and r.headers["location"] == "/admin"
 
 
-def test_missing_or_garbled_hash_same_401_as_wrong_password(tmp_path):
-    with make_client(tmp_path) as c:
+def test_missing_or_garbled_hash_same_401_as_wrong_password(tmp_path, fresh_database):
+    with make_client(tmp_path, fresh_database) as c:
         wrong = login(c, "wrong")
-        c.app.state.store.set_setting("password_hash", "garbage")
+        call(c, store_of(c).set_setting, "password_hash", "garbage")
         garbled = login(c, "toor")
-        c.app.state.store.set_setting("password_hash", "")
+        call(c, store_of(c).set_setting, "password_hash", "")
         missing = login(c, "toor")
     assert wrong.status_code == garbled.status_code == missing.status_code == 401
     assert wrong.text == garbled.text == missing.text
 
 
-def test_login_page_does_not_reveal_hash_state(tmp_path):
-    with make_client(tmp_path) as c:
+def test_login_page_does_not_reveal_hash_state(tmp_path, fresh_database):
+    with make_client(tmp_path, fresh_database) as c:
         before = c.get("/admin/login").text
-        c.app.state.store.set_setting("password_hash", "")
+        call(c, store_of(c).set_setting, "password_hash", "")
         after = c.get("/admin/login").text
     assert csrf_from(before) and csrf_from(after)
     assert before.replace(csrf_from(before), "X") == after.replace(csrf_from(after), "X")
@@ -134,8 +131,8 @@ def test_verify_csrf_rejects_missing_and_wrong(client, token):
     assert client.get("/admin").status_code == 200
 
 
-def test_verify_csrf_rejects_token_from_another_session(tmp_path):
-    with make_client(tmp_path) as a, make_client(tmp_path) as b:
+def test_verify_csrf_rejects_token_from_another_session(tmp_path, fresh_database):
+    with make_client(tmp_path, fresh_database) as a, make_client(tmp_path, fresh_database) as b:
         login(a)
         login(b)
         other = csrf_from(b.get("/admin").text)
@@ -152,8 +149,8 @@ def test_login_ignores_user_supplied_redirect(client):
     assert r.status_code == 303 and r.headers["location"] == "/admin"
 
 
-def test_anonymous_logout_does_not_kill_admin_session(tmp_path):
-    with make_client(tmp_path) as admin_c:
+def test_anonymous_logout_does_not_kill_admin_session(tmp_path, fresh_database):
+    with make_client(tmp_path, fresh_database) as admin_c:
         login(admin_c)
         anon = TestClient(admin_c.app, base_url="https://testserver", follow_redirects=False)
         token = csrf_from(anon.get("/admin/login").text)
@@ -162,22 +159,15 @@ def test_anonymous_logout_does_not_kill_admin_session(tmp_path):
         assert admin_c.get("/admin").status_code == 200
 
 
-def test_concurrent_wrong_passwords_are_capped(tmp_path):
+def test_concurrent_wrong_passwords_are_capped(tmp_path, fresh_database):
     from concurrent.futures import ThreadPoolExecutor
 
-    with make_client(tmp_path) as c:
-        clients = [
-            TestClient(c.app, base_url="https://testserver", follow_redirects=False)
-            for _ in range(16)
-        ]
-        tokens = [csrf_from(x.get("/admin/login").text) for x in clients]
+    with make_client(tmp_path, fresh_database) as c:
+        # One client (one portal, one event loop): the Postgres engine is bound to the app's loop.
+        token = csrf_from(c.get("/admin/login").text)
 
         def attempt(i):
-            return (
-                clients[i]
-                .post("/admin/login", data={"password": "bad", "csrf": tokens[i]})
-                .status_code
-            )
+            return c.post("/admin/login", data={"password": "bad", "csrf": token}).status_code
 
         with ThreadPoolExecutor(16) as pool:
             codes = list(pool.map(attempt, range(16)))
@@ -213,10 +203,10 @@ def test_missing_content_length_rejected_411(client):
     assert r.status_code == 411
 
 
-def test_partly_garbled_hash_same_401(tmp_path):
-    with make_client(tmp_path) as c:
+def test_partly_garbled_hash_same_401(tmp_path, fresh_database):
+    with make_client(tmp_path, fresh_database) as c:
         wrong = login(c, "wrong")
-        c.app.state.store.set_setting("password_hash", "scrypt$zz")
+        call(c, store_of(c).set_setting, "password_hash", "scrypt$zz")
         garbled = login(c, "toor")
     assert garbled.status_code == 401 and garbled.text == wrong.text
 
@@ -226,6 +216,6 @@ def test_stale_cookie_shows_no_admin_nav(client):
 
     login(client)
     assert "Log out" in client.get("/admin").text
-    bump_session_epoch(client.app.state.store)
+    call(client, bump_session_epoch, store_of(client))
     r = client.get("/admin/login")
     assert r.status_code == 200 and "Log out" not in r.text and "<nav>" not in r.text

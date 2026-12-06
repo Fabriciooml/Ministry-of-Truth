@@ -2,21 +2,18 @@ import re
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from helpers import builder_of, call, make_settings, store_of
 
-from ministry_of_truth.config import Settings
 from ministry_of_truth.security import UnsafeUrl, verify_password
 from ministry_of_truth.web import admin as admin_module
 from ministry_of_truth.web.app import create_app
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, fresh_database, monkeypatch):
     monkeypatch.setattr(admin_module, "_check_url", lambda url, **kw: url)
-    settings = Settings(
-        data_dir=tmp_path, fernet_key=Fernet.generate_key().decode(), session_secret="s"
-    )
+    settings = make_settings(tmp_path, fresh_database)
     with TestClient(
         create_app(settings, enable_scheduler=False),
         base_url="https://testserver",
@@ -25,7 +22,7 @@ def client(tmp_path, monkeypatch):
         page = c.get("/admin/login").text
         token = page.split('name="csrf" value="')[1].split('"')[0]
         c.post("/admin/login", data={"password": "toor", "csrf": token})
-        c.app.state.builder.registry = {}
+        builder_of(c).registry = {}
         yield c
 
 
@@ -48,17 +45,17 @@ def feed_form(**over):
 
 
 def test_add_toggle_delete_feed(client):
-    store = client.app.state.store
-    before = len(store.list_feeds())
+    store = store_of(client)
+    before = len(call(client, store.list_feeds))
     r = post(client, "/admin/feeds", **feed_form(name="Mine"))
     assert r.status_code == 303
-    feed = store.list_feeds()[-1]
+    feed = call(client, store.list_feeds)[-1]
     assert (feed.name, feed.max_items, feed.max_age_days) == ("Mine", 2, None)
     assert "Mine" in client.get("/admin/feeds").text
     post(client, f"/admin/feeds/{feed.id}/toggle")
-    assert not store.list_feeds()[-1].enabled
+    assert not call(client, store.list_feeds)[-1].enabled
     post(client, f"/admin/feeds/{feed.id}/delete")
-    assert len(store.list_feeds()) == before
+    assert len(call(client, store.list_feeds)) == before
 
 
 def test_bad_feed_inputs_are_400(client, monkeypatch):
@@ -79,9 +76,9 @@ def test_bad_feed_inputs_are_400(client, monkeypatch):
 
 
 def test_feed_url_only_linked_when_http(client):
-    store = client.app.state.store
-    store.add_feed("Evil", "javascript:alert(1)", "tech")
-    store.add_feed("Good", "https://good.example/rss", "tech")
+    store = store_of(client)
+    call(client, store.add_feed, "Evil", "javascript:alert(1)", "tech")
+    call(client, store.add_feed, "Good", "https://good.example/rss", "tech")
     page = client.get("/admin/feeds").text
     assert 'href="https://good.example/rss"' in page
     assert 'href="javascript:' not in page and "javascript:alert(1)" in page
@@ -101,7 +98,7 @@ def test_calendar_url_is_encrypted_and_never_shown(client):
     secret = "https://calendar.google.com/calendar/ical/me/private-abc123/basic.ics"
     r = post(client, "/admin/calendars", name="Personal", color="#112233", url=secret)
     assert r.status_code == 303
-    cal = [c for c in client.app.state.store.list_calendars() if c.name == "Personal"][0]
+    cal = [c for c in call(client, store_of(client).list_calendars) if c.name == "Personal"][0]
     assert secret not in cal.url_enc
     assert client.app.state.crypto.decrypt(cal.url_enc) == secret
     page = client.get("/admin/calendars").text
@@ -131,17 +128,17 @@ def test_sections_reorder_and_disable(client):
         enabled_status="on",
     )
     assert r.status_code == 303
-    secs = {s.name: s for s in client.app.state.store.list_sections()}
+    secs = {s.name: s for s in call(client, store_of(client).list_sections)}
     assert secs["news"].position == 1 and secs["weather"].enabled is False
 
 
 def test_sections_reject_bad_positions_and_unknown_names(client):
-    store = client.app.state.store
-    names = {s.name for s in store.list_sections()}
+    store = store_of(client)
+    names = {s.name for s in call(client, store.list_sections)}
     assert post(client, "/admin/sections", position_news="0").status_code == 400
     assert post(client, "/admin/sections", position_news="100").status_code == 400
     post(client, "/admin/sections", position_bogus="3", enabled_bogus="on")
-    assert {s.name for s in store.list_sections()} == names
+    assert {s.name for s in call(client, store.list_sections)} == names
 
 
 def settings_form(**over):
@@ -169,11 +166,17 @@ def test_settings_update_and_password_change(client):
         ),
     )
     assert r.status_code == 303
-    store = client.app.state.store
-    assert store.get_setting("weather_label") == "Here"
-    assert (store.get_setting("generate_hour"), store.get_setting("generate_minute")) == ("5", "0")
-    assert store.get_json("blocked_domains", []) == ["paywall.example", "other.example"]
-    assert verify_password("hunter2hunter2", store.get_setting("password_hash"))
+    store = store_of(client)
+    assert call(client, store.get_setting, "weather_label") == "Here"
+    assert (
+        call(client, store.get_setting, "generate_hour"),
+        call(client, store.get_setting, "generate_minute"),
+    ) == ("5", "0")
+    assert call(client, store.get_json, "blocked_domains", []) == [
+        "paywall.example",
+        "other.example",
+    ]
+    assert verify_password("hunter2hunter2", call(client, store.get_setting, "password_hash"))
     assert post(client, "/admin/settings", **settings_form(weather_lat="999")).status_code == 400
     assert post(client, "/admin/settings", **settings_form(new_password="short")).status_code == 400
     assert (
@@ -182,13 +185,13 @@ def test_settings_update_and_password_change(client):
 
 
 def test_blocked_domains_normalised_and_capped(client):
-    store = client.app.state.store
+    store = store_of(client)
     post(
         client,
         "/admin/settings",
         **settings_form(blocked_domains="https://www.Foo.example/path\n.bar.example"),
     )
-    assert store.get_json("blocked_domains", []) == ["foo.example", "bar.example"]
+    assert call(client, store.get_json, "blocked_domains", []) == ["foo.example", "bar.example"]
     many = "\n".join(f"d{i}.example" for i in range(201))
     assert post(client, "/admin/settings", **settings_form(blocked_domains=many)).status_code == 400
     assert (
@@ -211,18 +214,18 @@ def test_password_change_keeps_this_session_and_kills_others(client):
 
 
 def test_settings_ignores_extra_fields_and_never_exposes_hash(client):
-    store = client.app.state.store
-    epoch = store.get_setting("session_epoch")
-    pw = store.get_setting("password_hash")
+    store = store_of(client)
+    epoch = call(client, store.get_setting, "session_epoch")
+    pw = call(client, store.get_setting, "password_hash")
     r = post(
         client,
         "/admin/settings",
         **settings_form(password_hash="evil", session_epoch="evil", seeded="0"),
     )
     assert r.status_code == 303
-    assert store.get_setting("session_epoch") == epoch
-    assert store.get_setting("password_hash") == pw
-    assert store.get_setting("seeded") != "0"
+    assert call(client, store.get_setting, "session_epoch") == epoch
+    assert call(client, store.get_setting, "password_hash") == pw
+    assert call(client, store.get_setting, "seeded") != "0"
     page = client.get("/admin/settings").text
     assert pw not in page and epoch not in page
 
@@ -230,7 +233,7 @@ def test_settings_ignores_extra_fields_and_never_exposes_hash(client):
 def test_regenerate_now_runs_a_build(client):
     r = post(client, "/admin/run")
     assert r.status_code == 303 and r.headers["location"] == "/admin/runs"
-    assert client.app.state.store.list_runs()[0].trigger == "manual"
+    assert call(client, store_of(client).list_runs)[0].trigger == "manual"
     assert "manual" in client.get("/admin/runs").text
 
 
@@ -329,11 +332,11 @@ def test_max_blocked_domains_submission_fits(client):
     lines = "\n".join(f"{i:03d}-" + "a" * 50 + ".example" for i in range(200))
     r = post(client, "/admin/settings", **settings_form(blocked_domains=lines))
     assert r.status_code == 303
-    assert len(client.app.state.store.get_json("blocked_domains", [])) == 200
+    assert len(call(client, store_of(client).get_json, "blocked_domains", [])) == 200
 
 
 def test_feed_link_has_noopener(client):
-    client.app.state.store.add_feed("Good", "https://good.example/rss", "tech")
+    call(client, store_of(client).add_feed, "Good", "https://good.example/rss", "tech")
     assert 'rel="noopener noreferrer"' in client.get("/admin/feeds").text
 
 
@@ -386,27 +389,22 @@ def test_regenerate_while_building_shows_notice_and_starts_nothing(client, monke
     from ministry_of_truth.edition import EditionBuilder
 
     monkeypatch.setattr(EditionBuilder, "is_building", property(lambda self: True))
-    before = len(client.app.state.store.list_runs())
+    before = len(call(client, store_of(client).list_runs))
     r = post(client, "/admin/run")
     assert r.status_code == 303 and r.headers["location"] == "/admin/runs?busy=1"
-    assert len(client.app.state.store.list_runs()) == before
+    assert len(call(client, store_of(client).list_runs)) == before
     assert "A build is already running" in client.get("/admin/runs?busy=1").text
     assert "A build is already running" not in client.get("/admin/runs").text
     assert "A build is already running" not in client.get("/admin/runs?busy=<b>x</b>").text
 
 
 def test_builder_is_building_reflects_the_lock(client):
-    builder = client.app.state.builder
+    builder = builder_of(client)
     assert builder.is_building is False
 
 
-def test_settings_legend_shows_configured_timezone(tmp_path):
-    settings = Settings(
-        data_dir=tmp_path,
-        fernet_key=Fernet.generate_key().decode(),
-        session_secret="s",
-        timezone="Europe/Lisbon",
-    )
+def test_settings_legend_shows_configured_timezone(tmp_path, fresh_database):
+    settings = make_settings(tmp_path, fresh_database, timezone="Europe/Lisbon")
     with TestClient(
         create_app(settings, enable_scheduler=False), base_url="https://testserver"
     ) as c:
