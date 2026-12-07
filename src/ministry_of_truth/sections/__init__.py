@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .agenda import AgendaSection
 from .base import Section
+from .games import GamesSection
 from .news import NewsSection
 from .releases import ReleasesSection
 from .status import StatusSection
@@ -12,6 +13,7 @@ REGISTRY: dict[str, Section] = {
     for s in (
         WeatherSection(),
         AgendaSection(),
+        GamesSection(),
         ReleasesSection(),
         StatusSection(),
         NewsSection(),
