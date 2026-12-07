@@ -1,11 +1,13 @@
 {% extends "admin/base.html.j2" %}
+{% block title %}Dashboard{% endblock %}
 {% block body %}
 <h1>Dashboard</h1>
-<form method="post" action="/admin/run"><input type="hidden" name="csrf" value="{{ csrf }}">
-<button>Regenerate now</button> <a href="/">Open paper</a></form>
-{% if not run %}<p>No runs yet.</p>{% else %}
-<h2>Last run: {{ run.edition_date }} ({{ run.trigger }})</h2>
+<p class="eyebrow">{% if run %}Last edition {{ run.edition_date }} · {{ run.trigger }}{% else %}No edition built yet{% endif %}</p>
+<form class="row" method="post" action="/admin/run"><input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="primary">Regenerate now</button> <a href="/">Open paper</a></form>
+{% if not run %}<p class="muted">No runs yet. Regenerate to build the first edition.</p>{% else %}
+<h2>Sections in the last run</h2>
 <table><tr><th>Section</th><th>Status</th><th>Error</th><th>ms</th></tr>
-{% for s in statuses %}<tr><td>{{ s.section }}</td><td class="{{ 'ok' if s.ok else 'err' }}">{{ "ok" if s.ok else "failed" }}</td><td>{{ s.error or "" }}</td><td>{{ s.duration_ms }}</td></tr>{% endfor %}
+{% for s in statuses %}<tr><td>{{ s.section }}</td><td><span class="stamp {{ 'ok' if s.ok else 'failed' }}">{{ "ok" if s.ok else "failed" }}</span></td><td class="mono">{{ s.error or "" }}</td><td class="num">{{ s.duration_ms }}</td></tr>{% endfor %}
 </table>{% endif %}
 {% endblock %}

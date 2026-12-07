@@ -2,26 +2,32 @@
 {% block title %}Games{% endblock %}
 {% block body %}
 <h1>Games</h1>
-<table><tr><th>Pos</th><th>Name</th><th>Lang</th><th>Description</th><th>On</th><th></th></tr>
+<p class="eyebrow">The "Approved Deviations" box · links are checked on every build</p>
+<table><tr><th>Pos</th><th>Game</th><th>Lang</th><th>Status</th><th></th></tr>
 {% for g in games %}
 <tr>
-<td><form class="inline" method="post" action="/admin/games/{{ g.id }}/position"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="position" type="number" min="1" max="99" value="{{ g.position }}" style="width:4em"><button>Set</button></form></td>
-<td>{% if g.url.lower().startswith(("http://", "https://")) %}<a href="{{ g.url }}" rel="noopener noreferrer">{{ g.name }}</a>{% else %}{{ g.name }} ({{ g.url }}){% endif %}</td>
-<td>{{ g.lang }}</td><td>{{ g.description }}</td><td>{{ "yes" if g.enabled else "no" }}</td>
-<td>
-<form class="inline" method="post" action="/admin/games/{{ g.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ "Disable" if g.enabled else "Enable" }}</button></form>
-<form class="inline" method="post" action="/admin/games/{{ g.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Delete</button></form>
+<td><form class="move" method="post" action="/admin/games/{{ g.id }}/position"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="position" type="number" min="1" max="99" value="{{ g.position }}" aria-label="Position of {{ g.name }}"><button class="small">Move</button></form></td>
+<td>{% if g.url.lower().startswith(("http://", "https://")) %}<a href="{{ g.url }}" rel="noopener noreferrer">{{ g.name }}</a>{% else %}{{ g.name }} <span class="mono">({{ g.url }})</span>{% endif %}<span class="sub" lang="{{ g.lang }}">{{ g.description }}</span></td>
+<td><span class="tag">{{ g.lang }}</span></td>
+<td><span class="stamp{% if not g.enabled %} off{% endif %}">{{ "On" if g.enabled else "Off" }}</span></td>
+<td class="actions">
+<form class="inline" method="post" action="/admin/games/{{ g.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">{{ "Disable" if g.enabled else "Enable" }}</button></form>
+<form class="inline" method="post" action="/admin/games/{{ g.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">Delete</button></form>
 </td></tr>
+{% else %}
+<tr><td colspan="5" class="muted">No games yet. Add one below and it shows up in tomorrow's paper.</td></tr>
 {% endfor %}
 </table>
 <fieldset><legend>Add game</legend>
 <form method="post" action="/admin/games">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<p><label>Name <input name="name" required maxlength="80"></label>
-<label>Language <input name="lang" value="pt" size="3" maxlength="5"></label>
-<label>Position <input name="position" type="number" min="1" max="99" value="{{ [games|length + 1, 99]|min }}"></label></p>
-<p><label>URL <input name="url" type="url" size="50" required maxlength="2048"></label></p>
-<p><label>Description <input name="description" size="60" required maxlength="200"></label></p>
-<button>Add</button>
+<div class="grid">
+<label>Name <input name="name" required maxlength="80"></label>
+<label>Language <input name="lang" value="pt" maxlength="5"></label>
+<label>Position <input name="position" type="number" min="1" max="99" value="{{ [games|length + 1, 99]|min }}"></label>
+<label class="wide">URL <input name="url" type="url" required maxlength="2048" placeholder="https://"></label>
+<label class="wide">Description <input name="description" required maxlength="200"></label>
+</div>
+<button class="primary">Add game</button>
 </form></fieldset>
 {% endblock %}

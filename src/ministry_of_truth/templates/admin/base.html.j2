@@ -1,18 +1,130 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>{% block title %}Admin{% endblock %} · Ministry of Truth</title>
 <style>
- body{font-family:system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px;line-height:1.5}
- nav a{margin-right:12px} table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #8884;padding:6px;text-align:left}
- input,select,button{font:inherit;padding:4px 8px} .err{color:#b00020} .ok{color:#1b7a3a} form.inline{display:inline}
- fieldset{margin:16px 0}
+ /* Night edition: the paper's own type and rules, printed in light ink on a dark sheet. */
+ :root{
+  --sheet:#111110; --lift:#1a1917; --lift2:#22211e; --ink:#ebe5d6; --soft:#9b9484; --faint:#5e594f;
+  --rule:#34322d; --red:#d4573f; --green:#7fae86;
+  --display:"Didot","Bodoni 72","Bodoni MT","Playfair Display","Noto Serif Display","Iowan Old Style",Georgia,serif;
+  --body:"Iowan Old Style","Palatino Linotype",Palatino,"Noto Serif","Source Serif Pro",Georgia,serif;
+  --util:"Helvetica Neue","Arial Nova",Arial,"Noto Sans",sans-serif;
+  --data:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+ }
+ *{box-sizing:border-box}
+ html{background:var(--sheet)}
+ body{margin:0;color:var(--ink);font:17px/1.5 var(--body);-webkit-font-smoothing:antialiased}
+ .office{max-width:1080px;margin:0 auto;padding:28px 32px 64px}
+ a{color:inherit;text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px;transition:text-decoration-color .15s}
+ a:hover{text-decoration-color:var(--ink)}
+ :focus-visible{outline:2px solid var(--red);outline-offset:3px}
+
+ /* nameplate + section strip, like the paper's dateline */
+ .office-head{text-align:center;padding-bottom:14px}
+ .office-head b{display:block;font:900 clamp(2rem,5vw,3.1rem)/1 var(--display);letter-spacing:-.01em}
+ .office-head b span{font-variant:small-caps;font-weight:700;font-size:.62em;letter-spacing:.05em}
+ .office-head small{display:block;margin-top:8px;font:italic .9rem var(--body);color:var(--soft)}
+ nav{display:flex;align-items:center;gap:4px 0;flex-wrap:wrap;border-top:3px double var(--ink);border-bottom:1px solid var(--ink);padding:7px 0;margin-bottom:40px}
+ nav a{padding:3px 14px;text-decoration:none;font:600 .72rem/1 var(--util);letter-spacing:.16em;text-transform:uppercase;color:var(--soft);border-left:1px solid var(--rule)}
+ nav a:first-child{border-left:0;padding-left:0}
+ nav a:hover{color:var(--ink)}
+ nav a[aria-current="page"]{color:var(--ink);box-shadow:inset 0 -2px 0 var(--red)}
+ nav .aside{margin-left:auto;display:flex;align-items:center;gap:14px}
+ nav .aside a{border:0;padding:0}
+
+ .card.solo{max-width:400px;margin:16vh auto 0}
+
+ /* headlines */
+ .eyebrow{margin:0 0 6px;font:700 .7rem/1.4 var(--util);letter-spacing:.2em;text-transform:uppercase;color:var(--red)}
+ h1{margin:0 0 30px;font:900 clamp(2.4rem,6vw,3.6rem)/1 var(--display);letter-spacing:-.015em}
+ .eyebrow + h1{margin-top:0}
+ h1 + .eyebrow{margin:-20px 0 34px;font:italic 1.05rem/1.4 var(--body);letter-spacing:0;text-transform:none;color:var(--soft)}
+ h2,h3{display:flex;align-items:center;gap:12px;margin:38px 0 12px;font:700 .74rem/1 var(--util);letter-spacing:.22em;text-transform:uppercase}
+ h2::after,h3::after{content:"";flex:1;border-top:1px solid var(--rule)}
+ .muted{color:var(--soft);font-size:.92rem;font-style:italic}
+
+ /* notices read like corrections */
+ p.err,p.ok{margin:0 0 26px;padding:10px 0 10px 14px;border-left:2px solid;font-style:italic}
+ p.err{color:#ef8a76;border-color:var(--red)} p.ok{color:var(--green);border-color:var(--green)}
+
+ /* tables set like market listings */
+ table{border-collapse:collapse;width:100%;margin:0 0 8px;font-variant-numeric:tabular-nums}
+ th{text-align:left;padding:0 12px 9px 0;border-bottom:1px solid var(--ink);font:700 .66rem/1 var(--util);letter-spacing:.18em;text-transform:uppercase;color:var(--soft)}
+ td{padding:13px 12px 13px 0;border-bottom:1px solid var(--rule);vertical-align:middle}
+ tbody tr,tr{transition:background .12s}
+ tr:hover td{background:#ffffff05}
+ td a{font-weight:600}
+ .num,.mono{font:.82rem var(--data);color:var(--soft)}
+ td .sub{display:block;margin-top:3px;color:var(--soft);font-size:.9rem;font-style:italic}
+ .actions{text-align:right;white-space:nowrap}
+
+ /* state as a small-caps kicker with a dot */
+ .stamp{display:inline-flex;align-items:center;gap:7px;font:700 .66rem/1 var(--util);letter-spacing:.18em;text-transform:uppercase;color:var(--green)}
+ .stamp::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+ .stamp.off{color:var(--faint)} .stamp.failed{color:var(--red)} .stamp.ok{color:var(--green)}
+ .tag{display:inline-block;padding:3px 6px;border:1px solid var(--rule);font:700 .62rem/1 var(--util);letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+
+ /* forms: underlined fields, like filling in a coupon */
+ input,select,textarea,button{font:inherit;color:inherit}
+ input:not([type=checkbox]):not([type=color]),select,textarea{width:100%;padding:8px 2px;background:transparent;border:0;border-bottom:1px solid var(--faint);border-radius:0;transition:border-color .15s}
+ input:hover,select:hover,textarea:hover{border-color:var(--soft)}
+ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ink)}
+ select{background:var(--sheet)}
+ select option{background:var(--lift)}
+ textarea{border:1px solid var(--faint)!important;padding:10px!important;font:.86rem/1.5 var(--data)}
+ input[type=number]{font-family:var(--data);font-size:.9rem;-moz-appearance:textfield;appearance:textfield}
+ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+ input[type=checkbox]{width:17px;height:17px;accent-color:var(--red)}
+ input[type=color]{width:44px;height:30px;padding:0;border:1px solid var(--faint);background:none}
+ input::placeholder{color:var(--faint)}
+ label{display:block;font:700 .66rem/1.3 var(--util);letter-spacing:.18em;text-transform:uppercase;color:var(--soft)}
+ label > input,label > select,label > textarea{margin-top:4px;font:17px/1.3 var(--body);letter-spacing:0;text-transform:none;color:var(--ink)}
+ fieldset{margin:44px 0 0;padding:0;border:0}
+ legend{display:flex;align-items:center;gap:12px;width:100%;margin-bottom:20px;padding:0;font:700 .74rem/1 var(--util);letter-spacing:.22em;text-transform:uppercase}
+ legend::after{content:"";flex:1;border-top:1px solid var(--rule)}
+ .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:22px 26px;margin:0 0 26px}
+ .grid .wide{grid-column:1/-1}
+ .row{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin:0 0 8px}
+
+ button{cursor:pointer;padding:10px 18px;background:transparent;border:1px solid var(--faint);border-radius:0;
+  font:700 .68rem/1 var(--util);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);transition:background .15s,border-color .15s,color .15s}
+ button:hover{border-color:var(--ink)}
+ button.primary{background:var(--ink);border-color:var(--ink);color:var(--sheet)}
+ button.primary:hover{background:#fff;border-color:#fff}
+ button.danger{color:var(--soft);border-color:transparent}
+ button.danger:hover{color:var(--red);border-color:var(--red)}
+ button.small{padding:7px 11px;font-size:.6rem}
+ form.inline{display:inline}
+ form.move{display:inline-flex;gap:8px;align-items:center}
+ form.move input{width:2.6em;text-align:center}
+
+ @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+ @media (max-width:720px){
+  .office{padding:18px 16px 40px}
+  nav{margin-bottom:28px}
+  nav .aside{margin-left:0;width:100%;padding-top:6px}
+  table{display:block;overflow-x:auto}
+ }
 </style></head><body>
+<div class="office">
 {% if is_admin %}
-<nav><a href="/admin">Dashboard</a><a href="/admin/feeds">Feeds</a><a href="/admin/calendars">Calendars</a><a href="/admin/games">Games</a>
-<a href="/admin/sections">Sections</a><a href="/admin/settings">Settings</a><a href="/admin/runs">Runs</a><a href="/">Paper</a>
-<form class="inline" method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Log out</button></form></nav>
+{% set here = request.url.path.rstrip("/") %}
+<header class="office-head"><b>The <span>Ministry of</span> Truth</b><small>Records Department · editorial office</small></header>
+<nav>
+{% for href, label in [("/admin", "Dashboard"), ("/admin/feeds", "Feeds"), ("/admin/calendars", "Calendars"), ("/admin/games", "Games"), ("/admin/sections", "Sections"), ("/admin/settings", "Settings"), ("/admin/runs", "Runs")] %}
+<a href="{{ href }}"{% if here == href %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+<span class="aside"><a href="/">Open paper</a>
+<form class="inline" method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">Log out</button></form></span>
+</nav>
+<main class="card">
+{% else %}
+<main class="card solo">
 {% endif %}
 {% if error %}<p class="err">{{ error }}</p>{% endif %}
 {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
 {% block body %}{% endblock %}
+</main>
+</div>
 </body></html>

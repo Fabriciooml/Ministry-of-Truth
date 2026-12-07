@@ -1,23 +1,32 @@
 {% extends "admin/base.html.j2" %}
+{% block title %}Settings{% endblock %}
 {% block body %}
 <h1>Settings</h1>
+<p class="eyebrow">Weather, build time, blocked sources and your password</p>
 <form method="post" action="/admin/settings">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <fieldset><legend>Weather</legend>
-<p><label>Label <input name="weather_label" value="{{ label }}" maxlength="80"></label></p>
-<p><label>Latitude <input name="weather_lat" value="{{ lat }}" required></label>
-<label>Longitude <input name="weather_lon" value="{{ lon }}" required></label></p>
+<div class="grid">
+<label class="wide">Label <input name="weather_label" value="{{ label }}" maxlength="80"></label>
+<label>Latitude <input name="weather_lat" value="{{ lat }}" required></label>
+<label>Longitude <input name="weather_lon" value="{{ lon }}" required></label>
+</div>
 </fieldset>
-<fieldset><legend>Generation time ({{ timezone }})</legend>
-<p><input name="generate_hour" type="number" min="0" max="23" value="{{ hour }}" required> :
-<input name="generate_minute" type="number" min="0" max="59" value="{{ minute }}" required></p>
+<fieldset><legend>Build time</legend>
+<div class="grid">
+<label>Hour <input name="generate_hour" type="number" min="0" max="23" value="{{ hour }}" required></label>
+<label>Minute <input name="generate_minute" type="number" min="0" max="59" value="{{ minute }}" required></label>
+</div>
+<p class="muted">Time zone: <span class="mono">{{ timezone }}</span></p>
 </fieldset>
-<fieldset><legend>Blocked domains (one per line)</legend>
-<textarea name="blocked_domains" rows="6" cols="40">{{ blocked }}</textarea>
+<fieldset><legend>Blocked domains</legend>
+<label>One domain per line <textarea name="blocked_domains" rows="6">{{ blocked }}</textarea></label>
 </fieldset>
 <fieldset><legend>Admin password</legend>
-<p><label>New password (empty keeps the current one) <input type="password" name="new_password" autocomplete="new-password"></label></p>
+<div class="grid">
+<label class="wide">New password (leave empty to keep the current one) <input type="password" name="new_password" autocomplete="new-password"></label>
+</div>
 </fieldset>
-<button>Save</button>
+<p><button class="primary">Save settings</button></p>
 </form>
 {% endblock %}

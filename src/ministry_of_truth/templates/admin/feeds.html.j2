@@ -1,25 +1,33 @@
 {% extends "admin/base.html.j2" %}
+{% block title %}Feeds{% endblock %}
 {% block body %}
 <h1>Feeds</h1>
-<table><tr><th>Name</th><th>Group</th><th>Items</th><th>Max age (d)</th><th>On</th><th></th></tr>
+<p class="eyebrow">News sources · grouped into the paper's sections</p>
+<table><tr><th>Name</th><th>Group</th><th>Items</th><th>Max age (d)</th><th>Status</th><th></th></tr>
 {% for f in feeds %}
-<tr><td>{% if f.url.startswith(("http://", "https://")) %}<a href="{{ f.url }}" rel="noopener noreferrer">{{ f.name }}</a>{% else %}{{ f.name }} ({{ f.url }}){% endif %}</td><td>{{ f.group }}</td><td>{{ f.max_items }}</td>
-<td>{{ f.max_age_days or "–" }}</td><td>{{ "yes" if f.enabled else "no" }}</td>
-<td>
-<form class="inline" method="post" action="/admin/feeds/{{ f.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ "Disable" if f.enabled else "Enable" }}</button></form>
-<form class="inline" method="post" action="/admin/feeds/{{ f.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Delete</button></form>
+<tr><td>{% if f.url.startswith(("http://", "https://")) %}<a href="{{ f.url }}" rel="noopener noreferrer">{{ f.name }}</a>{% else %}{{ f.name }} <span class="mono">({{ f.url }})</span>{% endif %}</td>
+<td><span class="tag">{{ f.group }}</span></td><td class="num">{{ f.max_items }}</td>
+<td class="num">{{ f.max_age_days or "–" }}</td>
+<td><span class="stamp{% if not f.enabled %} off{% endif %}">{{ "On" if f.enabled else "Off" }}</span></td>
+<td class="actions">
+<form class="inline" method="post" action="/admin/feeds/{{ f.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small">{{ "Disable" if f.enabled else "Enable" }}</button></form>
+<form class="inline" method="post" action="/admin/feeds/{{ f.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="small danger">Delete</button></form>
 </td></tr>
+{% else %}
+<tr><td colspan="6" class="muted">No feeds yet. Add one below.</td></tr>
 {% endfor %}
 </table>
 <fieldset><legend>Add feed</legend>
 <form method="post" action="/admin/feeds">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<p><label>Name <input name="name" required maxlength="80"></label></p>
-<p><label>URL <input name="url" type="url" size="50" required maxlength="2048"></label></p>
-<p><label>Group <select name="group">{% for key, title, _ in groups %}<option value="{{ key }}">{{ title }}</option>{% endfor %}</select></label>
-<label>Language <input name="lang" value="pt" size="3" maxlength="5"></label></p>
-<p><label>Max items <input name="max_items" type="number" value="3" min="1" max="20"></label>
-<label>Max age (days, optional) <input name="max_age_days" type="number" min="1"></label></p>
-<button>Add</button>
+<div class="grid">
+<label>Name <input name="name" required maxlength="80"></label>
+<label>Group <select name="group">{% for key, title, _ in groups %}<option value="{{ key }}">{{ title }}</option>{% endfor %}</select></label>
+<label>Language <input name="lang" value="pt" maxlength="5"></label>
+<label class="wide">URL <input name="url" type="url" required maxlength="2048" placeholder="https://"></label>
+<label>Max items <input name="max_items" type="number" value="3" min="1" max="20"></label>
+<label>Max age in days (optional) <input name="max_age_days" type="number" min="1"></label>
+</div>
+<button class="primary">Add feed</button>
 </form></fieldset>
 {% endblock %}
