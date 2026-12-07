@@ -1,8 +1,13 @@
 # Ministry of Truth
 
 A small FastAPI service that builds one static HTML "newspaper" edition per day (weather,
-agenda, releases, homelab status, news) and serves it, with an admin UI to manage feeds,
-calendars, sections and settings.
+agenda, releases, homelab status, news, daily games) and serves it, with an admin UI to manage
+feeds, calendars, sections, games and settings.
+
+The "Approved Deviations" box links to daily games (Termo, Conexo, crosswords, Wordle…).
+Each build checks every link (HEAD, GET on 405, redirects not followed); an unreachable
+game or a 404/410 stays listed and gets a line in Corrections. Manage the list at
+`/admin/games`.
 
 ## Environment variables
 
