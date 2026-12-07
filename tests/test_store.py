@@ -98,3 +98,21 @@ async def test_record_seen_news_prunes_rows_older_than_30_days(store):
     await store.record_seen_news(date(2026, 11, 27), [("old", "old")])
     await store.record_seen_news(date(2026, 12, 28), [("new", "new")])
     assert await _count_seen(store) == 1
+
+
+async def test_games_crud_order_and_unique_url(store):
+    b = await store.add_game("B", "https://b.example/", "second", "en", 2)
+    a = await store.add_game("A", "https://a.example/", "first", "pt", 1)
+    games = await store.list_games()
+    assert [(g.name, g.description, g.lang, g.position, g.enabled) for g in games] == [
+        ("A", "first", "pt", 1, True),
+        ("B", "second", "en", 2, True),
+    ]
+    with pytest.raises(IntegrityError):
+        await store.add_game("dup", "https://a.example/", "x")
+    await store.set_game_position(b, 0)
+    assert [g.name for g in await store.list_games()] == ["B", "A"]
+    await store.set_game_enabled(a, False)
+    assert [g.name for g in await store.list_games(enabled_only=True)] == ["B"]
+    await store.delete_game(a)
+    assert [g.id for g in await store.list_games()] == [b]

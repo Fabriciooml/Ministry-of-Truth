@@ -60,6 +60,17 @@ class SectionStatus:
     duration_ms: int
 
 
+@dataclass(frozen=True)
+class Game:
+    id: int
+    name: str
+    url: str
+    description: str
+    lang: str
+    position: int
+    enabled: bool
+
+
 class Store(Component):
     """Async persistence over the injected PostgresComponent; one transaction per method."""
 
@@ -174,6 +185,46 @@ class Store(Component):
     async def delete_calendar(self, cal_id: int) -> None:
         async with self.database.session() as session:
             await session.execute(delete(t.calendars).where(t.calendars.c.id == cal_id))
+
+    # games
+    @staticmethod
+    def _game(r) -> Game:
+        return Game(r.id, r.name, r.url, r.description, r.lang, r.position, r.enabled)
+
+    async def list_games(self, enabled_only: bool = False) -> list[Game]:
+        stmt = select(t.games).order_by(t.games.c.position, t.games.c.id)
+        if enabled_only:
+            stmt = stmt.where(t.games.c.enabled.is_(True))
+        async with self.database.session() as session:
+            rows = (await session.execute(stmt)).all()
+        return [self._game(r) for r in rows]
+
+    async def add_game(
+        self, name: str, url: str, description: str, lang: str = "pt", position: int = 1
+    ) -> int:
+        stmt = (
+            insert(t.games)
+            .values(name=name, url=url, description=description, lang=lang, position=position)
+            .returning(t.games.c.id)
+        )
+        async with self.database.session() as session:
+            return int(await session.scalar(stmt))
+
+    async def set_game_enabled(self, game_id: int, enabled: bool) -> None:
+        async with self.database.session() as session:
+            await session.execute(
+                update(t.games).where(t.games.c.id == game_id).values(enabled=enabled)
+            )
+
+    async def set_game_position(self, game_id: int, position: int) -> None:
+        async with self.database.session() as session:
+            await session.execute(
+                update(t.games).where(t.games.c.id == game_id).values(position=position)
+            )
+
+    async def delete_game(self, game_id: int) -> None:
+        async with self.database.session() as session:
+            await session.execute(delete(t.games).where(t.games.c.id == game_id))
 
     # sections
     async def list_sections(self) -> list[SectionConfig]:

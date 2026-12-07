@@ -87,3 +87,16 @@ seen_news = Table(
     Column("title", Text, nullable=False),
     Index("ix_seen_news_edition_date", "edition_date"),
 )
+
+games = Table(
+    "games",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("description", Text, nullable=False),
+    Column("lang", Text, nullable=False, server_default="pt"),
+    Column("position", Integer, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default=text("true")),
+    UniqueConstraint("url", name="games_url_key"),
+)
