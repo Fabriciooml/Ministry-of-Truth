@@ -1,0 +1,9 @@
+<section class="box games">
+  <h2>{{ title }}</h2>
+  {% if not d.games %}<p class="fine">No deviations approved today.</p>{% endif %}
+  <ul class="leaders">
+  {% for g in d.games %}
+    <li class="col" lang="{{ g.lang }}"><span class="row">{% if g.url.lower().startswith(("http://", "https://")) %}<a href="{{ g.url }}">{{ g.name }}</a>{% else %}<span>{{ g.name }}</span>{% endif %}<span class="d"></span><span class="r">{{ g.lang|upper }}</span></span><span class="sub">{{ g.description }}</span></li>
+  {% endfor %}
+  </ul>
+</section>

@@ -274,3 +274,51 @@ def test_non_http_link_is_not_emitted_as_href():
     assert not re.search(r'href="\s*(javascript|data):', html, re.I)
     for title in ("Lead headline", "Second headline", "Tech headline", "Free thing"):
         assert title in html
+
+
+def games_outcome(games, warnings=()):
+    return ok("games", "Approved Deviations", {"games": games, "warnings": list(warnings)})
+
+
+def game(name, url, description="desc", lang="pt"):
+    return {"name": name, "url": url, "description": description, "lang": lang}
+
+
+def test_games_box_lists_links_tags_and_descriptions():
+    outcomes = [
+        games_outcome(
+            [
+                game("Termo", "https://term.ooo/", "Uma palavra.", "pt"),
+                game("Wordle", "https://w.example/", "Five letters.", "en"),
+            ]
+        )
+    ]
+    html = render_edition(outcomes, NOW)
+    for needle in (
+        "Approved Deviations",
+        '<a href="https://term.ooo/">Termo</a>',
+        "Uma palavra.",
+        '<li class="col" lang="en">',
+        ">PT<",
+        ">EN<",
+    ):
+        assert needle in html, needle
+    assert html.index("Termo") < html.index("Wordle")
+    assert "No deviations approved today." not in html
+
+
+def test_games_box_empty_state():
+    html = render_edition([games_outcome([])], NOW)
+    assert "Approved Deviations" in html and "No deviations approved today." in html
+
+
+def test_dead_game_warning_goes_to_corrections():
+    line = "Termo could not be reached. Its existence is under review."
+    html = render_edition([games_outcome([game("Termo", "https://term.ooo/")], [line])], NOW)
+    assert "Corrections" in html and line in html
+    assert '<a href="https://term.ooo/">Termo</a>' in html  # still listed
+
+
+def test_game_url_only_linked_when_http():
+    html = render_edition([games_outcome([game("Evil", "javascript:alert(1)")])], NOW)
+    assert "javascript:" not in html and "Evil" in html
