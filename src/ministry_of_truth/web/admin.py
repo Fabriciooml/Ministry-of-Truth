@@ -344,6 +344,84 @@ async def calendars_delete(request: Request, cal_id: int):
     return redirect("/admin/calendars")
 
 
+# games
+def _description(value: str) -> str:
+    value = value.strip()
+    if not 1 <= len(value) <= 200:
+        raise BadInput("description must be 1-200 characters")
+    return value
+
+
+async def games_ctx(request: Request) -> dict:
+    return {"games": await store_of(request).list_games()}
+
+
+@router.get("/games", response_class=HTMLResponse, dependencies=GUARD)
+async def games_page(request: Request):
+    return await render_admin(request, "games.html.j2", **(await games_ctx(request)))
+
+
+@router.post("/games", dependencies=WRITE)
+async def games_add(request: Request):
+    form = await request.form()
+    name, url = _field(form, "name"), _field(form, "url")
+    description, lang = _field(form, "description"), _field(form, "lang", "pt")
+    position = _field(form, "position", "1")
+    try:
+        name = _name(name)
+        description = _description(description)
+        lang = lang.strip() or "pt"
+        if not LANG_RE.fullmatch(lang):
+            raise BadInput("language must be 2-5 letters")
+        pos = _int(position, 1, 99, "position")
+        url = url.strip()
+        if not url or len(url) > 2048:
+            raise BadInput("URL must be 1-2048 characters")
+        await asyncio.to_thread(_check_url, url)
+        await store_of(request).add_game(name, url, description, lang.lower(), pos)
+    except (BadInput, UnsafeUrl) as exc:
+        return await render_admin(
+            request, "games.html.j2", 400, error=str(exc), **(await games_ctx(request))
+        )
+    except IntegrityError:
+        return await render_admin(
+            request,
+            "games.html.j2",
+            400,
+            error="that URL is already a game",
+            **(await games_ctx(request)),
+        )
+    return redirect("/admin/games")
+
+
+@router.post("/games/{game_id}/toggle", dependencies=WRITE)
+async def games_toggle(request: Request, game_id: int):
+    store = store_of(request)
+    for game in await store.list_games():
+        if game.id == game_id:
+            await store.set_game_enabled(game_id, not game.enabled)
+    return redirect("/admin/games")
+
+
+@router.post("/games/{game_id}/position", dependencies=WRITE)
+async def games_position(request: Request, game_id: int):
+    form = await request.form()
+    try:
+        pos = _int(_field(form, "position"), 1, 99, "position")
+    except BadInput as exc:
+        return await render_admin(
+            request, "games.html.j2", 400, error=str(exc), **(await games_ctx(request))
+        )
+    await store_of(request).set_game_position(game_id, pos)
+    return redirect("/admin/games")
+
+
+@router.post("/games/{game_id}/delete", dependencies=WRITE)
+async def games_delete(request: Request, game_id: int):
+    await store_of(request).delete_game(game_id)
+    return redirect("/admin/games")
+
+
 # sections
 @router.get("/sections", response_class=HTMLResponse, dependencies=GUARD)
 async def sections_page(request: Request):

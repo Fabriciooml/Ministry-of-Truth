@@ -412,3 +412,78 @@ def test_settings_legend_shows_configured_timezone(tmp_path, fresh_database):
         c.post("/admin/login", data={"password": "toor", "csrf": token})
         page = c.get("/admin/settings").text
     assert "Europe/Lisbon" in page and "America/Sao_Paulo" not in page
+
+
+def game_form(**over):
+    base = dict(
+        name="Mine",
+        url="https://g.example/",
+        description="Play or be vaporised.",
+        lang="en",
+        position="50",
+    )
+    return {**base, **over}
+
+
+def test_games_page_lists_seeded_games(client):
+    page = client.get("/admin/games")
+    assert page.status_code == 200
+    assert "Termo" in page.text and "Globle" in page.text
+    assert 'href="/admin/games"' in page.text  # nav link
+
+
+def test_add_toggle_reposition_delete_game(client):
+    store = store_of(client)
+    before = len(call(client, store.list_games))
+    assert post(client, "/admin/games", **game_form()).status_code == 303
+    game = call(client, store.list_games)[-1]
+    assert (game.name, game.description, game.lang, game.position) == (
+        "Mine",
+        "Play or be vaporised.",
+        "en",
+        50,
+    )
+    post(client, f"/admin/games/{game.id}/toggle")
+    assert not call(client, store.list_games)[-1].enabled
+    post(client, f"/admin/games/{game.id}/position", position="1")
+    games = call(client, store.list_games)
+    moved = next(g for g in games if g.id == game.id)
+    assert moved.position == 1
+    assert [g.name for g in games].index("Mine") < [g.name for g in games].index("Dueto")
+    post(client, f"/admin/games/{game.id}/delete")
+    assert len(call(client, store.list_games)) == before
+
+
+def test_bad_game_inputs_are_400(client, monkeypatch):
+    for bad in (
+        game_form(name="  "),
+        game_form(name="n" * 81),
+        game_form(description=" "),
+        game_form(description="d" * 201),
+        game_form(lang="p"),
+        game_form(position="0"),
+        game_form(position="100"),
+        game_form(url="https://g.example/" + "a" * 2048),
+        game_form(url="https://term.ooo/"),  # duplicate of a seeded game
+    ):
+        assert post(client, "/admin/games", **bad).status_code == 400, bad
+    game = call(client, store_of(client).list_games)[0]
+    assert post(client, f"/admin/games/{game.id}/position", position="x").status_code == 400
+
+    def refuse(url, **kw):
+        raise UnsafeUrl("private")
+
+    monkeypatch.setattr(admin_module, "_check_url", refuse)
+    assert post(client, "/admin/games", **game_form(url="http://10.0.0.1/")).status_code == 400
+
+
+def test_games_routes_require_login(tmp_path, fresh_database):
+    settings = make_settings(tmp_path, fresh_database)
+    with TestClient(
+        create_app(settings, enable_scheduler=False),
+        base_url="https://testserver",
+        follow_redirects=False,
+    ) as anon:
+        for response in (anon.get("/admin/games"), anon.post("/admin/games", data=game_form())):
+            assert response.status_code == 303
+            assert response.headers["location"] == "/admin/login"
