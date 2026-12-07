@@ -114,7 +114,7 @@ DEFAULT_GAMES: list[tuple[str, str, str, str]] = [
     ),
     (
         "WaPo Mini",
-        "https://games.washingtonpost.com/en-us/games/daily-crossword-mini",
+        "https://games.washingtonpost.com/games/daily-crossword-mini",
         "Five minutes of approved vocabulary. Unapproved words will not fit.",
         "en",
     ),
@@ -177,10 +177,14 @@ async def seed_games(store: Store) -> bool:
             position = max((s.position for s in sections), default=0) + 1
         for s in sections:
             if s.position >= position:
-                await store.set_section(s.name, s.position + 1, s.enabled)
+                await store.set_section(s.name, min(s.position + 1, 99), s.enabled)
         await store.set_section("games", position, True)
+    # Each add_game commits on its own, so a crash mid-loop leaves some rows behind:
+    # skip those instead of tripping the unique url constraint on the next start.
+    existing = {g.url for g in await store.list_games()}
     for position, (name, url, description, lang) in enumerate(DEFAULT_GAMES, start=1):
-        await store.add_game(name, url, description, lang, position)
+        if url not in existing:
+            await store.add_game(name, url, description, lang, position)
     await store.set_setting("games_seeded", "1")
     return True
 

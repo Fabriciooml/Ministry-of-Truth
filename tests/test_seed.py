@@ -90,6 +90,16 @@ async def test_seed_games_without_agenda_appends_at_the_end(store):
     ]
 
 
+async def test_seed_games_recovers_from_a_partial_previous_run(store):
+    # A crash mid-loop leaves some games inserted but games_seeded unset.
+    name, url, description, lang = DEFAULT_GAMES[0]
+    await store.add_game(name, url, description, lang, 1)
+    assert await seed_games(store) is True
+    games = await store.list_games()
+    assert len(games) == len(DEFAULT_GAMES)
+    assert len({g.url for g in games}) == len(DEFAULT_GAMES)
+
+
 def test_default_games_are_valid_and_prefer_portuguese():
     assert len(DEFAULT_GAMES) == 10
     assert len({g[1] for g in DEFAULT_GAMES}) == len(DEFAULT_GAMES)

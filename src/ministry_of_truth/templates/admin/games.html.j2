@@ -6,7 +6,7 @@
 {% for g in games %}
 <tr>
 <td><form class="inline" method="post" action="/admin/games/{{ g.id }}/position"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="position" type="number" min="1" max="99" value="{{ g.position }}" style="width:4em"><button>Set</button></form></td>
-<td>{% if g.url.startswith(("http://", "https://")) %}<a href="{{ g.url }}" rel="noopener noreferrer">{{ g.name }}</a>{% else %}{{ g.name }} ({{ g.url }}){% endif %}</td>
+<td>{% if g.url.lower().startswith(("http://", "https://")) %}<a href="{{ g.url }}" rel="noopener noreferrer">{{ g.name }}</a>{% else %}{{ g.name }} ({{ g.url }}){% endif %}</td>
 <td>{{ g.lang }}</td><td>{{ g.description }}</td><td>{{ "yes" if g.enabled else "no" }}</td>
 <td>
 <form class="inline" method="post" action="/admin/games/{{ g.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ "Disable" if g.enabled else "Enable" }}</button></form>
