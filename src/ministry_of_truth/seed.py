@@ -74,7 +74,71 @@ DEFAULT_FEEDS: list[tuple[str, str, str, str, int, int | None]] = [
     ),
 ]
 
-SECTION_ORDER = ["weather", "agenda", "releases", "status", "news"]
+# (name, url, description, lang): position follows list order; pt first.
+DEFAULT_GAMES: list[tuple[str, str, str, str]] = [
+    (
+        "Termo",
+        "https://term.ooo/",
+        "Uma palavra. Seis tentativas. O Partido já sabe a resposta.",
+        "pt",
+    ),
+    (
+        "Dueto",
+        "https://term.ooo/2/",
+        "Duas palavras, uma só verdade. Duplopensar é obrigatório.",
+        "pt",
+    ),
+    (
+        "Quarteto",
+        "https://term.ooo/4/",
+        "Quatro palavras simultâneas. A mente disciplinada não se confunde.",
+        "pt",
+    ),
+    (
+        "Conexo",
+        "https://conexo.ws/",
+        "Dezesseis palavras, quatro grupos. Toda conexão é aprovada pelo Ministério.",
+        "pt",
+    ),
+    (
+        "Contexto",
+        "https://contexto.me/",
+        "A palavra certa está próxima. A Polícia do Pensamento também.",
+        "pt",
+    ),
+    (
+        "Palavras Cruzadas",
+        "https://www.coquetel.com.br/jogos/palavras-cruzadas",
+        "Cruzadinha oficial. Respostas fora da Novafala serão corrigidas.",
+        "pt",
+    ),
+    (
+        "WaPo Mini",
+        "https://games.washingtonpost.com/en-us/games/daily-crossword-mini",
+        "Five minutes of approved vocabulary. Unapproved words will not fit.",
+        "en",
+    ),
+    (
+        "Wordle",
+        "https://www.nytimes.com/games/wordle/index.html",
+        "Five letters. Six attempts. Failure will be recorded.",
+        "en",
+    ),
+    (
+        "Connections",
+        "https://www.nytimes.com/games/connections",
+        "Sixteen words, four groups. Find the links before they find you.",
+        "en",
+    ),
+    (
+        "Globle",
+        "https://globle-game.com/",
+        "Locate the mystery nation. Oceania has always been at war with it.",
+        "en",
+    ),
+]
+
+SECTION_ORDER = ["weather", "agenda", "games", "releases", "status", "news"]
 
 
 async def seed_defaults(store: Store, crypto: Crypto, settings: Settings) -> bool:
@@ -99,6 +163,28 @@ async def seed_defaults(store: Store, crypto: Crypto, settings: Settings) -> boo
     return True
 
 
+async def seed_games(store: Store) -> bool:
+    """Seed the daily games once. Runs apart from seed_defaults so databases seeded before
+    games existed also get them: the section goes right after agenda, later ones shift down."""
+    if await store.get_setting("games_seeded"):
+        return False
+    sections = await store.list_sections()
+    if "games" not in {s.name for s in sections}:
+        agenda = next((s for s in sections if s.name == "agenda"), None)
+        if agenda is not None:
+            position = agenda.position + 1
+        else:
+            position = max((s.position for s in sections), default=0) + 1
+        for s in sections:
+            if s.position >= position:
+                await store.set_section(s.name, s.position + 1, s.enabled)
+        await store.set_section("games", position, True)
+    for position, (name, url, description, lang) in enumerate(DEFAULT_GAMES, start=1):
+        await store.add_game(name, url, description, lang, position)
+    await store.set_setting("games_seeded", "1")
+    return True
+
+
 class Seeder(Component):
     """Seeds defaults on first start, before anything that reads settings."""
 
@@ -111,6 +197,7 @@ class Seeder(Component):
 
     async def start(self) -> None:
         await seed_defaults(self.store, self.crypto, self.settings)
+        await seed_games(self.store)
 
     def shutdown(self) -> None:
         return None
